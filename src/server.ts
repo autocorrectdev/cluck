@@ -474,7 +474,7 @@ async function route(req: Request): Promise<Response | undefined> {
 	if (req.method !== "GET" && req.method !== "HEAD" && req.headers.has("cookie")) {
 		const site = req.headers.get("sec-fetch-site");
 		const origin = req.headers.get("origin");
-		if (site ? site !== "same-origin" && site !== "none" : origin && origin !== PUBLIC_ORIGIN && origin !== url.origin)
+		if (site ? site !== "same-origin" && site !== "none" : origin && origin !== "null" &&  origin !== PUBLIC_ORIGIN && origin !== url.origin)
 			return new Response("This request came from another site.", { status: 403 });
 	}
 	if (p.startsWith("/abs/")) return serveClient(req, p);
@@ -743,6 +743,7 @@ const server = Bun.serve({
 	port: PORT,
 	fetch: handle,
 	maxRequestBodySize: 16 * 1024 * 1024,
+        idleTimeout: 120, 
 	websocket: chatSocket,
 	error(e) {
 		console.error(e);

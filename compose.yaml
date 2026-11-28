@@ -11,10 +11,12 @@ services:
     environment:
       DATABASE_URL: postgres://xitter:${POSTGRES_PASSWORD:?run docker/env.sh first}@${DB_HOST:-db}:${DB_PORT:-5432}/xitter
       BACKUP_DATABASE_URL: postgres://xitter:${POSTGRES_PASSWORD:?run docker/env.sh first}@db:5432/xitter
-      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:3000}
+      PUBLIC_ORIGIN: http://sr-nas.local:2500
       JUICEBOX_URL: http://realm:8580
     ports:
-      - "${HOST_PORT:-3000}:3000"
+      - target: 3000
+        published: 2500
+        protocol: tcp
     volumes:
       - client:/app/client
       - media:/app/media

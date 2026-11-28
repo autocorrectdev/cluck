@@ -199,7 +199,7 @@
 	.small { font-size: 13px; }
 	.flag { width: 16px; height: 16px; border-radius: 3px; vertical-align: -2px; }
 	.badge { display: inline-block; width: 14px; height: 14px; border-radius: 50%; vertical-align: -1px; }
-	.badge.blue { background: var(--blue); } .badge.business { background: var(--gold); border-radius: 3px; } .badge.government { background: #829aab; border-radius: 3px; } .badge.government_individual { background: #829aab; }
+	.badge.blue { background: var(--blue); } .badge.business { background: var(--gold); border-radius: 3px; } .badge.owned { background: var(--gold); border-radius: 3px; } .badge.government { background: #829aab; border-radius: 3px; } .badge.government_individual { background: #829aab; }
 	.pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); }
 	.pill.suspended { color: var(--red); border-color: rgba(244,33,46,.5); }
 	.pill.restricted, .pill.limited { color: var(--gold); border-color: rgba(226,183,25,.5); }
@@ -2014,7 +2014,7 @@ const RENDER = {
 			'<div class="field"><label>Refund when rejected, in percent</label><input type="number" min="0" max="100" id="adsRefund" value="' + esc(s.ads.reject_refund_pct) + '"' + dis + "></div>" +
 			(admin ? '<button class="btn primary" id="saveAds">Save ads</button>' : "") + "</div></div><div class=\"settings-column\">" +
 			'<div class="box"><h2>Post length</h2><p class="dim small">The longest post each badge may write, counted like X counts (links 23, Chinese, Japanese, Korean and emoji 2). Past 280 a post shows a preview with "Show more". Changes reach the composer on its next page load.</p>' +
-			[["none", "No badge"], ["blue", "Blue check"], ["business", "Gold check (organisations)"], ["government", "Grey check (government organisations and officials)"]]
+			[["none", "No badge"], ["blue", "Blue check"], ["business", "Gold check (organisations)"], ["owned", "Gold check (cluck account)"], ["government", "Grey check (government organisations and officials)"]]
 				.map(([k, l]) => '<div class="field"><label>' + l + '</label><input type="number" min="1" data-postlen="' + k + '" value="' + esc(s.post_limits[k]) + '"' + dis + "></div>").join("") +
 			(admin ? '<button class="btn primary" id="savePostLen">Save</button>' : "") + "</div></div></div></section>" +
 			'<section class="settings-section" id="settings-community"><h2>Community and instance</h2><div class="settings-grid">' +
@@ -2416,7 +2416,7 @@ async function renderUser(main, id) {
 			'</div><button class="btn" id="saveCounts" style="margin-top:8px">Save counts</button>' : "") + "</div>" +
 		// badges
 		'<div class="box user-card-identity"><h2>Identity and badges</h2><div class="field"><label>Verification badge</label><select id="badge"' + (can("setBadge") ? "" : " disabled") + ">" +
-		[["", "none"], ["blue", "blue"], ["business", "gold (organization)"], ["government", "grey (government organization)"], ["government_individual", "grey (government official)"]].map(([v, l]) => '<option value="' + v + '"' + ((u.verified_type ?? "") === v ? " selected" : "") + ">" + l + "</option>").join("") +
+		[["", "none"], ["blue", "blue"], ["business", "gold (organization)"], ["owned", "gold (cluck account)"], ["government", "grey (government organization)"], ["government_individual", "grey (government official)"]].map(([v, l]) => '<option value="' + v + '"' + ((u.verified_type ?? "") === v ? " selected" : "") + ">" + l + "</option>").join("") +
 		'</select>' +
 		(u.verified_type === "business" || u.verified_type === "government" || u.affiliates ? '<label class="row" style="margin-top:8px"><input type="checkbox" id="allow-affiliates"' + (u.allow_affiliates !== false ? " checked" : "") + (canHere("setAllowAffiliates") ? "" : " disabled") + '>Can add affiliates</label><p class="dim small" style="margin:4px 0 0">Lets this organisation and its managers add affiliates from its Organisation page. Staff can still manage affiliates here.</p>' : "") +
 		'</div><div class="field"><label>Translator badge (a globe after the verification badge)</label><select id="translator"' + (canHere("setTranslator") ? "" : " disabled") + ">" +

@@ -865,7 +865,13 @@ do $$ begin
 		alter table users add constraint users_verified_type_check check (verified_type in ('blue', 'business', 'government', 'government_individual'));
 	end if;
 end $$;
-
+-- 'owned' badges: accounts owned by Cluck (gold check, own sheet text)
+do $$ begin
+	if not exists (select 1 from pg_constraint where conname = 'users_verified_type_check' and pg_get_constraintdef(oid) like '%owned%') then
+		alter table users drop constraint if exists users_verified_type_check;
+		alter table users add constraint users_verified_type_check check (verified_type in ('blue', 'business', 'government', 'government_individual', 'owned'));
+	end if;
+end $$;
 -- every mail the instance tried to send (mail.ts)
 create table if not exists mail_log (
 	id bigint primary key,
