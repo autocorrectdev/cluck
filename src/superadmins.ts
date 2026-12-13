@@ -2,10 +2,13 @@ import { PUBLIC_ORIGIN } from "./config";
 
 export type Superadmin = { readonly instance: string; readonly screen_name: string; readonly user_id: string | null; readonly instance_key: string | null };
 
+// This instance's superadmin is its owner account, @a here: the upstream
+// network's superadmins were removed on the owner's word (this fork does not
+// federate). The entry is computed from PUBLIC_ORIGIN so it names this
+// server's host, whatever it is set to, and carries no user id or key: @a is
+// whoever holds that name on this instance.
 const HARDCODED: readonly Superadmin[] = [
-	{ instance: "xitter.opuadm.com", screen_name: "meow", user_id: "2111549837693419520", instance_key: "FDWBt_uXkSyKKyM2J_9bYLfryG5N0bHFseMprag-Qv8" },
-	{ instance: "xitter.space", screen_name: "pozo", user_id: "2111553703298203648", instance_key: "C_9Cz5GkJjtSvWngLyVhfSTscLdcYo6Omx_EpSzQU5w" },
-	{ instance: "xitter.space", screen_name: "tiago", user_id: "2112176929938341888", instance_key: "C_9Cz5GkJjtSvWngLyVhfSTscLdcYo6Omx_EpSzQU5w" },
+	{ instance: new URL(PUBLIC_ORIGIN).host.toLowerCase(), screen_name: "a", user_id: null, instance_key: null },
 ];
 
 const testing = process.env.FEDERATION_ALLOW_HTTP && process.env.XITTER_TEST_SUPERADMINS;

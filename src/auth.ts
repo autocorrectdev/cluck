@@ -3,6 +3,7 @@ import { PUBLIC_ORIGIN } from "./config";
 import { sql } from "./db";
 import { newId } from "./ids";
 import { expireSanctions } from "./moderation";
+import { superadminNameHere } from "./superadmins";
 
 export type User = {
 	id: string;
@@ -254,6 +255,10 @@ async function loadViewer(req: Request): Promise<Viewer | undefined> {
 	// where the account is based, from the edge's country header; kept from the first request that has one
 	const country = row && !row.country ? requestCountry(req) : undefined;
 	if (country) await sql`update users set country = ${country} where id = ${row.id}::bigint and country is null`;
+	// the session flag is set only for a superadmin visiting from their home
+	// instance; this instance's own superadmin signs in with an ordinary
+	// session, so the list in superadmins.ts is what marks their viewer
+	if (row && !row.instance) row.superadmin = row.superadmin || superadminNameHere(row.screen_name);
 	return row as Viewer | undefined;
 }
 
