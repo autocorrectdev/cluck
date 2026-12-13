@@ -15,6 +15,15 @@ import { gifProviders } from "./gifs";
 const links = (...hrefs: string[]) => hrefs.map((h) => `a[href="${h}"],a[href^="${h}?"]`);
 const ids = (...testIds: string[]) => testIds.map((t) => `[data-testid="${t}"]`);
 
+// X's Conferences screen (its video meetings) has no backend here, and the
+// screen itself has no sidebar or way back: whoever lands on it is stuck,
+// and the client reopens on it. Its paths bounce home instead — the server
+// redirects them (server.ts), and the injected scripts below do the same
+// for clicks and for routes the client reaches on its own. The match is
+// exact or one segment deeper, so a lookalike handle or page is untouched.
+export const isConferencesPath = (p: string) =>
+	p === "/i/conferences" || p.startsWith("/i/conferences/") || p === "/conferences" || p.startsWith("/conferences/");
+
 const BY_FEATURE: Record<Feature, string[]> = {
 	communities: ['[role="menu"] a[href$="/communities"]'],
 	lists: ['[role="menu"] a[href$="/lists"]'],
@@ -44,6 +53,8 @@ const BY_FEATURE: Record<Feature, string[]> = {
 // (/jobs is not here any more: it is this instance's own jobs page, and
 // TOPNAV_SCRIPT below makes the client's Jobs links load it for real.)
 const ALWAYS = [
+	// Conferences is a trap with no backend (see isConferencesPath above)
+	...links("/i/conferences", "/conferences"),
 	...ids("contentDisclosureButton", "ProfessionalButton_Switch_To_Professional", "google_sign_in_container", "apple_sign_in_button"),
 	'[data-testid="toolBar"] [data-testid="ScrollSnap-List"] > [role="presentation"]:has([data-testid="contentDisclosureButton"])',
 	'a[href^="https://ads.x.com"]',
@@ -167,7 +178,7 @@ export async function menuLinks(userId: string): Promise<MenuLink[]> {
 // what the script needs to know, as window.__XITTER__.tidy
 export function tidyData(links: MenuLink[] = [], godmode: unknown = null) {
 	const s = settings();
-	const menuItems = ["Embed post", "Go to grok.com"];
+	const menuItems = ["Embed post", "Go to grok.com", "Conferences"];
 	if (!feature("lists")) menuItems.push("Add/remove from Lists");
 	const announcement = s.money_shop.enabled && s.money_shop.announcement?.text ? s.money_shop.announcement : s.announcement;
 	return {
@@ -289,11 +300,15 @@ export const FORGOT_SCRIPT = `(function(){
 // account page, through __xitterGo), which has no such screen.
 export const TOPNAV_SCRIPT = `(function(){
 	var TOP=["/jobs","/handles","/giveaways","/business","/ads-manager","/money-console","/godmode","/featured","/account/perks","/account/godmode","/account/login-approvals"];
+	function conf(p){return p==="/i/conferences"||p.indexOf("/i/conferences/")===0||p==="/conferences"||p.indexOf("/conferences/")===0}
 	document.addEventListener("click",function(e){
 		var a=e.target.closest&&e.target.closest("a[href]");
 		if(!a||e.button||e.metaKey||e.ctrlKey||e.shiftKey||a.target==="_blank")return;
 		var u=new URL(a.href,location.href);
-		if(u.origin!==location.origin||TOP.indexOf(u.pathname)<0)return;
+		if(u.origin!==location.origin)return;
+		// Conferences has no backend and no way back: home instead (tidy.ts)
+		if(conf(u.pathname)){e.preventDefault();e.stopPropagation();location.assign("/home");return}
+		if(TOP.indexOf(u.pathname)<0)return;
 		e.preventDefault();e.stopPropagation();
 		location.assign(u.pathname+u.search+u.hash);
 	},true);
@@ -409,6 +424,8 @@ export const TIDY_SCRIPT = `(function(){
 	// X's old sign-up flow talks to its servers; ours is in the dialog on the signed-out home page
 	function ownScreens(){
 		var p=location.pathname;
+		// Conferences is a dead end with no way back (see isConferencesPath above)
+		if(p==="/i/conferences"||p.indexOf("/i/conferences/")===0||p==="/conferences"||p.indexOf("/conferences/")===0)location.replace("/home");
 		if(p.indexOf("/i/flow/signup")===0)location.replace("/?signin=1");
 		// Settings > Email's "Update email address": our page, not X's flow
 		if(p.indexOf("/i/flow/add_email")===0)go(OWN+"email",true);

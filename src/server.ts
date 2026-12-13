@@ -24,7 +24,7 @@ import { orgRoute } from "./org-manage";
 import { jobsPage } from "./business";
 import { adsApi, businessApi, consolePage, giveawaysApi, giveawaysPage, handlesApi, moneyApi } from "./consoles";
 import { startBusinessSummaries } from "./orgbiz";
-import { menuLinks } from "./tidy";
+import { isConferencesPath, menuLinks } from "./tidy";
 import { isPlayerPage, playerPage } from "./player-card";
 import { chatMediaRoute, chatSocket, juiceboxProxy, socketUser } from "./chat";
 import { sweepChatUploads } from "./chat-media";
@@ -590,6 +590,9 @@ async function route(req: Request): Promise<Response | undefined> {
 	if (/^\/(settings|i\/flow)\/.*passkey/i.test(p) && !p.startsWith("/settings/xitter/")) return Response.redirect("/settings/xitter/passkeys", 302);
 	// the built-in "All" list (lists.ts)
 	if (p === "/all") return Response.redirect("/i/lists/1", 302);
+	// X's Conferences screen: no backend here, and no way back from it, so
+	// even a tab already stuck on it lands home on its next load (tidy.ts)
+	if (isConferencesPath(p)) return Response.redirect("/home", 302);
 	if ((p === "/login" && !loadBuild()?.build.stateBase) || p === "/signup" || p.startsWith("/i/flow/")) {
 		const headers = new Headers({ location: "/?signin=1" });
 		const code = url.searchParams.get("code");
