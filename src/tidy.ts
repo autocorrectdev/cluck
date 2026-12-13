@@ -953,7 +953,17 @@ export const GODMODE_SCRIPT = `(function () {
 	function treatAvatar(scope, name, st) {
 		var imgs = scope.querySelectorAll("a[href='/" + name + "'] img, a[href='/" + name + "/photo'] img");
 		imgs.forEach(function (img) {
-			if (img.closest("[data-testid='UserName']")) return;
+			// only the avatar itself gets the treatment: the name row rides
+			// the same profile link, and its pictures — the badge after the
+			// name, emoji in the name — are not avatars. The pinned client
+			// calls that row UserName in some builds, User-Name in others
+			// (badges.ts knows both), so check for either, and never treat
+			// the angel badge or any picture inside a link with text in it
+			// (an avatar's link holds the picture alone).
+			if (img.closest("[data-testid='UserName'],[data-testid='User-Name']")) return;
+			if ((img.getAttribute("src") || "").indexOf("/public/godmode-badge") >= 0) return;
+			var ownLink = img.closest("a");
+			if (ownLink && (ownLink.textContent || "").trim()) return;
 			var wrap = img.parentElement;
 			if (!wrap.classList.contains("xg-av")) {
 				var span = document.createElement("span");

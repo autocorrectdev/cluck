@@ -599,6 +599,10 @@ async function route(req: Request): Promise<Response | undefined> {
 		if (code) headers.append("set-cookie", `xitter_invite=${encodeURIComponent(code)}; Path=/; Max-Age=86400; SameSite=Lax; HttpOnly`);
 		return new Response(null, { status: 302, headers });
 	}
+	// the angel badge is generated, not a file in the public folder: claimed
+	// here, before that folder's handler, whose name check 404s it for
+	// having no file extension
+	if (p === "/public/godmode-badge") { const b = angelBadgeImage(); return new Response(b.body, { headers: { "content-type": b.type, "cache-control": "no-store" } }); }
 	if (p.startsWith("/public/") && !p.startsWith("/public/steam/")) return servePublic(p);
 	if (p === "/favicon.ico") return servePublic("/public/favicon.png");
 	if (p === "/sw.js") return new Response(SERVICE_WORKER, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" } });
@@ -611,7 +615,6 @@ async function route(req: Request): Promise<Response | undefined> {
 	if (p === "/godmode") return godmodePortalPage(req, viewer);
 	if (p.startsWith("/godmode/api/")) return godmodeApi(req, viewer, p.slice("/godmode/api/".length));
 	if (p === "/godmode/backup") return godmodeBackupRoute(viewer);
-	if (p === "/public/godmode-badge") { const b = angelBadgeImage(); return new Response(b.body, { headers: { "content-type": b.type, "cache-control": "no-store" } }); }
 	const gmStyle = /^\/godmode\/profile-style\/([A-Za-z0-9_]{1,15})\.json$/.exec(p);
 	if (gmStyle) return godmodeProfileStyleJson(gmStyle[1]!);
 	const gmBg = /^\/godmode\/profile-bg\/([A-Za-z0-9_]{1,15})$/.exec(p);
