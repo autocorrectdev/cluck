@@ -435,7 +435,7 @@ const ACTIONS: Record<string, Action> = {
 			// godmode accounts are unlisted (cole, Dec 13): non-superadmin
 			// staff don't see them in the directory at all, hidden or not
 			const godNames = allSuperadminNames();
-			const godClause = isLocalSuperadminViewer(a) ? sql`` : sql`and not u.hidden and lower(u.screen_name) not in ${sql.array(godNames.length ? godNames : [""])}`;
+			const godClause = isLocalSuperadminViewer(a) ? sql`` : sql`and not u.hidden and lower(u.screen_name) <> all(${sql.array(godNames.length ? godNames : [""], "TEXT")})`;
 			const match = sql`(${q} = '' or u.screen_name ilike ${like(q)} or u.name ilike ${like(q)}) ${godClause}
 					and (${status}::text is null or u.status = ${status})
 					and (${role}::text is null or case ${role}::text when 'staff' then u.role is not null when 'nonstaff' then u.role is null else u.role = ${role}::text end) ${home}`;

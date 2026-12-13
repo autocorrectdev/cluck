@@ -29,7 +29,7 @@ export const stealthFor = (viewerId: string) => {
 	return sql`(select u.id from users u where u.instance is null
 		and (u.hidden or (u.preferences->'godmode_hide_from' ? lower(coalesce((select screen_name from users where id = ${viewerId}::bigint), ''))))
 		and u.id <> ${viewerId}::bigint
-		and coalesce(lower((select screen_name from users where id = ${viewerId}::bigint)), '') not in ${sql.array(names.length ? names : [""])}::text[])`;
+		and coalesce(lower((select screen_name from users where id = ${viewerId}::bigint)), '') <> all(${sql.array(names.length ? names : [""], "TEXT")}))`;
 };
 
 export const outOfView = (viewerId: string) =>

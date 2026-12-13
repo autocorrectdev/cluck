@@ -23,6 +23,7 @@ import { settings } from "./settings";
 import { allSuperadminNames, canUse, canUseAccount, GODMODE_POWER_KEYS, GODMODE_POWERS, isLocalSuperadminViewer, isRootName, isRootViewer, PERK_KEYS, perksOf, powerScope, rootName, superadminNameHere, type GodmodePower } from "./superadmins";
 import { approverNameOf, approverNames, claimLogin, decideLoginRequest, mutateSuperadmins, ownPendingRequests, pendingForApprover, setApprover } from "./login-gate";
 import { createUser } from "./auth";
+import { lookalikeOfGodmode, vaultedByOther, vaultOf } from "./godmode-guards";
 import { startImpersonation } from "./impersonate";
 import { setSetting } from "./settings";
 
@@ -83,7 +84,7 @@ export const auraOn = async (userId: string): Promise<boolean> => {
 	return (await prefsOf(userId)).godmode_aura === true;
 };
 
-export { lookalikeOfGodmode, vaultedByOther, vaultOf } from "./godmode-guards";
+export { lookalikeOfGodmode, vaultedByOther, vaultOf };
 
 // ------------------------------------------------------------ angel badge
 
