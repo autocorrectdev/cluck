@@ -1587,3 +1587,127 @@ godmode.ts:162 — and pass again with the fixes restored.
 - Not runtime-tested against a live Postgres/Docker — first real run
   is cole's NAS, as with every package. Nothing deployed, nothing
   pushed.
+
+# Angel badge glitches — fix, folded into the FYP package (Dec 13, 2026)
+
+Commit `c4a547a` on top of `859c192`. Per cole's instruction ("do that
+fix in the other fix"), the combined installer in
+`~/workspace/your_files/cluck-fyp-fix/` was regenerated: its payload is
+now the full `a531f28..c4a547a` src diff (5 files — the three FYP files
+plus `src/server.ts` and `src/tidy.ts`), and the README was rewritten to
+cover all five bugs. Installing it over the earlier FYP package lands
+the same final files.
+
+## Symptoms (cole's screenshot of @a's profile, Dec 13 12:51 MST)
+
+- Next to @a's display name: a broken-image icon where the Angel Badge
+  belongs (no wings). The godmode checkmark beside it renders fine.
+- In the header of @a's "admin test" post: a gold-ringed, glowing pill
+  shape containing the same broken-image icon and purple "Godmo…" text,
+  overlapping the name row between the other badges and the
+  "@a · Nov 27" line.
+
+## Root cause 1 — the badge picture 404s: route shadowing (src/server.ts)
+
+The badge is not a file: `angelBadgeImage()` (src/godmode.ts) returns
+the root's uploaded icon when one is set, else `badgeSvg()`'s built-in
+gold wing. model.ts points every badge `<img>` (and the portal's logo)
+at `${PUBLIC_ORIGIN}/public/godmode-badge`, and server.ts had a route
+for exactly that path — but it sat at old line 614, AFTER the generic
+public-folder handler at line 603:
+
+    if (p.startsWith("/public/") && !p.startsWith("/public/steam/")) return servePublic(p);
+
+`servePublic("godmode-badge")` matches none of its generated-name
+patterns (badge-N.png, sticker, hashflag, card, flag) and then fails
+its extension whitelist `/^[\w.-]+\.(png|svg|ico|webp|webm|mp4)$/` —
+no extension — so it answered 404 "not found" and the dedicated route
+below was unreachable dead code. Every other badge kind works because
+its name fits a servePublic pattern (custom badges) or is a real file
+(flags, globe). PUBLIC_ORIGIN itself is fine
+(`https://cluck.example.com` in compose.yaml, reachable from cole's
+browser; the custom badges that share it render).
+
+Fix: the godmode-badge route moved above the `/public/` handler, with
+a comment saying why it must sit there. It needs no viewer, so running
+before `getViewer` changes nothing else. Uploaded custom icons still
+work — `angelBadgeImage()` already prefers the upload; it was the
+serving, not the selection, that was broken.
+
+## Root cause 2 — the pill: treatAvatar dresses the badge as an avatar (src/tidy.ts)
+
+The "Godmo…" fragment is the badge `<img>`'s alt text (its description
+is the badge label, "Godmode") — not the profile marquee (inserted
+under the bio; none shows in the screenshot) and not a post signature
+(`.xg-sig` renders under the post text). Three signatures in the
+screenshot point at GODMODE_SCRIPT's `treatAvatar`: the gold ring and
+glow (`.xg-ring-*` box-shadow), the elliptical clip (`SHAPE_CLIP`
+clip-path on the img), and the hue-shifted purple text (the
+ring-gradient `xg-hue` filter animation on the img).
+
+Mechanism: with the default arrangement (`badges_order: "angel-first"`
+in profile-style.ts), the angel is first in model.ts's `badgeList`, so
+it rides the client's native `affiliates_highlighted_label` slot inside
+the author's name link — an `<img>` inside `a[href='/a']`, exactly what
+treatAvatar's selector collects. treatAvatar's only guard was
+`img.closest("[data-testid='UserName']")`, but the pinned client
+spells that row `User-Name` — badges.ts, decor.ts and
+font-settings.ts all handle both spellings; GODMODE_SCRIPT handled one.
+So in post headers the badge picture was wrapped in `.xg-av`, ringed
+and clip-pathed; being broken (root cause 1), the browser painted its
+icon + alt text into the clipped, ringed box. (In the profile header
+the same 404'd slot `<img>` shows as the plain broken icon floating
+above the row — the client's own rendering of a broken badge at its
+slot size.)
+
+Fix, all inside treatAvatar's skip, features untouched:
+- the name-row skip now matches both spellings,
+  `[data-testid='UserName'],[data-testid='User-Name']`;
+- the badge's own URL (`/public/godmode-badge`) is never treated;
+- a picture inside a link that carries text is never treated (an
+  avatar's link holds the picture alone; the name link carries the
+  name) — this covers the badge wherever the client nests it.
+
+## Tests (scripts/test-godmode-badge.ts, 6 tests)
+
+- Route order: the badge route's index in src/server.ts precedes the
+  `/public/` handler's.
+- `angelBadgeImage()` with default settings returns the built-in wing
+  as `image/svg+xml` containing the default gold; `badgeSvg` honours
+  mark + colour and falls back to the gold wing on unknown input.
+- GODMODE_SCRIPT still parses (`new Function`).
+- A linkedom harness (the test-conversation-cards.ts pattern) runs the
+  real GODMODE_SCRIPT over a synthetic post — avatar link holding only
+  the picture, name link carrying the name text + badge `<img>` — once
+  per name-row spelling. Asserts the badge `<img>` is left exactly
+  where it was (no `.xg-av` ancestor, still inside the link, no
+  clip-path) while the real avatar still gets its `.xg-av` wrapper,
+  solid ring and circle clip.
+
+Negative test: with both fixes stashed, the route-order test and the
+`User-Name` DOM case fail (the badge IS avatar-treated — reproducing
+the pill), the `UserName` case still passes (the old skip worked for
+that spelling), and all 6 pass again with the fixes restored.
+
+## Verification
+
+- `bun build src/server.ts --target=bun` passes.
+- `bun run test:unit`: **401 pass / 6 skip / 2 fail** — the 395
+  baseline plus the 6 new tests; the 2 fails are the pre-existing
+  `test-oauth-metadata.ts` network tests, unchanged.
+- Combined update script test-runs in throwaway worktrees at
+  `a531f28` (removed afterwards):
+  - Positive (node_modules linked in, local-bun check path): exit 0,
+    bundle + parse checks green (8 inline scripts across the console
+    pages), all 5 payload files byte-identical to HEAD (`c4a547a`),
+    all backups byte-identical to `a531f28`, NEW-FILES.txt empty,
+    rebuild command printed.
+  - Negative (no bun/docker on PATH): exit 1, auto-rollback restored
+    all 5 files byte-identical to `a531f28`.
+- What could NOT be verified here: the live client's exact DOM and the
+  badge's rendered appearance. The DOM test uses a synthetic post built
+  to the pinned client's known shapes (both name-row spellings are the
+  ones the codebase itself handles elsewhere), and the negative run
+  reproduces the bug under the `User-Name` shape. First real render is
+  cole's browser after the rebuild, as with every package. Nothing
+  deployed, nothing pushed.
