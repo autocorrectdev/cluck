@@ -1458,3 +1458,132 @@ key was removed, so no stored scopes/overrides are affected.
 - Not runtime-tested against a live server — first real run is
   cole's NAS, as with every package. Nothing deployed, nothing
   pushed.
+
+---
+
+# FYP / portal wire defects — fix (Dec 13, 2026)
+
+Commit `859c192` on `cluck-business-v1`, on top of `717fb5b` (code base
+`a531f28`). Package:
+`~/workspace/your_files/cluck-fyp-fix/update-cluck-fyp-fix.sh`
+(payload = git diff a531f28..859c192 over src/, 3 files) + README.txt.
+The regression tests are repo-only, matching prior packages' src-only
+payloads.
+
+## Symptoms (cole's live instance, after the v2 install)
+
+- For You timeline: "Something went wrong. Try reloading." for every
+  account; Following feed likewise; Suggested accounts sidebar never
+  loads. NAS app log: PostgresError 42601, `syntax error at or near
+  "$9"` (position 1068) and `at or near "$22"` (position 5154).
+- Every Godmode Portal tab: "something went wrong."
+
+## Defect 1 — the timeline/suggestions killer (the logged 42601s)
+
+`stealthFor` in `src/blocks.ts` (line 32), added in v2 for godmode
+stealth, ended with:
+
+```sql
+... not in ${sql.array(names.length ? names : [""], "TEXT")}::text[])
+```
+
+Bun binds `sql.array(...)` as ONE parameter, so on the wire this is
+`... not in $6 ::text[]` — a bare parameter as the right operand of IN.
+PostgreSQL's grammar requires a parenthesised list or subquery there:
+42601, every time. Proved by capturing the real SQL text with a
+fake-PostgreSQL wire server (see Tests): the exact `rankedFeed` query
+carries the illegal token twice, and `outOfView("999")` alone builds the
+same malformed text.
+
+`stealthFor` rides inside `outOfView()`, which is embedded in the
+queries behind: the For You timeline (`rank()` in `src/ranking.ts` via
+`homeHidden`), the Following/home feed (`feed()` in `src/posts.ts`),
+suggested accounts (`suggestedUsers` in `src/users.ts`), user search,
+followers/following lists, likes/reposts lists, the boosted-post pick
+and global-pin check in `src/graphql.ts`, notes, lists, topics, and
+`src/ads.ts`. Trigger: every such request, for every account, since
+the v2 install — not data-dependent. (The aura-boost fragment in
+ranking.ts, the other suspect, wire-captures clean:
+`d.original_author = any($48::BIGINT[])`.)
+
+Fix (one line, the codebase's proven pattern, cf. `users.ts:223`):
+`<> all(${sql.array(names.length ? names : [""], "TEXT")})`.
+
+## Defect 2 — same mistake in the admin console
+
+`src/admin.ts` line 438 (the `users` action's `godClause`) had the
+identical bare-array-after-IN construction. It only fires for staff
+viewers who are not local superadmins (the clause is empty for @a),
+which is why cole's own admin use worked. Same one-line fix. A grep of
+every `sql.array` use in `src/` confirms these two were the only bare
+ones after IN; all others sit under `any(...)`/`all(...)`/`unnest(...)`
+or in value positions. The godmode checkmark query
+(`id in ${sql(perkIds.map(BigInt))}`) wire-captures as `id in ($1, $2)`
+— valid, untouched.
+
+## Defect 3 — Godmode Portal: missing imports, not SQL
+
+`src/godmode.ts` line 86 was only a re-export:
+
+```ts
+export { lookalikeOfGodmode, vaultedByOther, vaultOf } from "./godmode-guards";
+```
+
+A re-export creates no local binding, but godmode.ts calls `vaultOf`
+(lines 162, 210, 398, 406, 416, 1306) and `vaultedByOther` (397, 1071)
+locally — ReferenceError at runtime, API 500, "Something went wrong."
+in the console. `bun build` can't catch it (transpile-only, no scope
+check) and no unit test called these actions. Broken endpoints:
+`overview`/`me` (Overview tab, plus the My godmode, Post style and
+Superadmins views that also call overview), the Handle vault actions
+(`vaultReserve`/`vaultRelease`/`vaultSwap`), Superadmins `revoke`,
+Managed accounts `managedCreate`, and the perks page state
+(`perkState`, @cluck's /account/perks). A sweep of the portal actions'
+SQL against the capture server found no Defect-1 pattern there — the
+portal breakage is entirely this import bug.
+
+Fix (one line): a real import
+(`import { lookalikeOfGodmode, vaultedByOther, vaultOf } from "./godmode-guards";`)
+with the re-export kept for `account-settings.ts`/`business.ts`, which
+import those names from `./godmode`. No import cycle: godmode-guards
+imports only db/fold/superadmins.
+
+## Tests
+
+`scripts/test-sql-wire.ts` (bun:test) drives `scripts/wire-probe.ts`
+in a child process. The child is necessary: the unit suite shares one
+process across files and `src/db.ts` pins DATABASE_URL at first load,
+so the probe gets its own process where a fake PostgreSQL wire server
+(minimal protocol: startup, Parse/Bind/Describe/Execute/Sync, empty
+results, one zero row for top-level counts, whose callers destructure)
+is the database. The probe drives the real paths — `outOfView`,
+`rankedFeed`, `suggestedUsers`, the admin `users` action via
+`adminApi` as non-root staff, and `godmodeApi("overview")` as the root
+— and reports every captured Parse text + Bind count. The tests assert
+no captured query matches `/\bin\s+\$\d+/i`, bind counts equal the
+highest placeholder, both APIs answer 200, and the fixed
+`<> all(` text is present in the stealth and admin queries.
+
+Negative test: with the three fixes stashed, all 5 tests fail —
+overview with the exact `ReferenceError: vaultOf is not defined` at
+godmode.ts:162 — and pass again with the fixes restored.
+
+## Verification
+
+- `bun build src/server.ts --target=bun` passes.
+- `bun run test:unit`: **395 pass / 6 skip / 2 fail** — the 390
+  baseline plus the 5 new wire tests; the 2 fails are the pre-existing
+  `test-oauth-metadata.ts` network tests, unchanged.
+- Update script test-runs in throwaway worktrees at `a531f28`
+  (removed afterwards):
+  - Positive (node_modules linked in, so the local-bun check path
+    ran): exit 0, bundle build + parse check green ("All inline
+    scripts parse."), all 3 payload files byte-identical to HEAD
+    (`859c192`), all backups byte-identical to `a531f28`,
+    NEW-FILES.txt empty (no new files), rebuild command printed.
+  - Negative (no bun/docker on PATH, so the check phase cannot run):
+    exit 1, auto-rollback fired, all 3 files byte-identical to
+    `a531f28` afterwards.
+- Not runtime-tested against a live Postgres/Docker — first real run
+  is cole's NAS, as with every package. Nothing deployed, nothing
+  pushed.
