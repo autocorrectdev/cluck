@@ -561,3 +561,727 @@ updates accepted him but dropping update-cluck-business-v2.sh
     the check runs inside Docker with a fresh install.
 - Not runtime-tested against a live server/Postgres — first real
   run is the NAS, as with v1/v2. Nothing deployed, nothing pushed.
+
+
+# Godmode (superadmin accounts) — shipped inside the v2 package
+
+Built Dec 13, 2026 on branch `cluck-business-v1`, commit `c30cc93`, on top of
+`1a2a904` (v2 + superadmin fix + 10 MB updates cap). The regenerated v2
+package (`update-cluck-business-v2.sh`, payload = `git diff 649ff99..HEAD`,
+60 files under `src/`) carries it. **The package README.txt intentionally
+says nothing about godmode at all** — cole's order (Dec 13, 11:29): the
+patch notes read exactly as if godmode weren't in the package. This report
+is the internal record.
+
+## The model
+
+- "Superadmin account" = a local account on the merged list in
+  `src/superadmins.ts`: the code-level root entry (the account named by
+  `ROOT_SUPERADMIN`, currently `a`, matched against the PUBLIC_ORIGIN host)
+  plus names granted at runtime, stored in settings
+  (`superadmins.granted`). The root entry can never be removed — the merge
+  logic guarantees it.
+- One gate for everything: `canUse(viewer, key)` / `canUseAccount(id, name,
+  key)` in `superadmins.ts`, resolving through the permissions registry
+  (below). No scattered `screen_name === "a"` checks; the only name-keyed
+  special cases are the root helpers (`rootName()`, `isRootName()`,
+  `isRootViewer()`) and the `@cluck` login-approver preset, both by cole's
+  explicit order.
+- Every mutation writes an `audit_log` row through the existing patterns
+  (`auditRow` in godmode.ts inserts directly; admin actions use admin.ts's
+  `audit()`; superadmin actors also get admin.ts's automatic
+  `superadmin_<action>` row for non-read admin actions).
+- The viewer is rebuilt per request, so grants, kicks and scope changes
+  take effect on the target's next request.
+
+## Permissions registry (feature: Dec 13, 11:48 + per-member overrides)
+
+`GODMODE_POWERS` in `superadmins.ts` — 50 keys, each with a plain-language
+label used by the portal and the invite onboarding:
+
+free, rate_limits, stealth, post_style, profile_style, avatar_own,
+broadcast, spotlight, smite, timeout, watchlist, emoji, backdate, vault,
+xray, ghost, aura, golden_replies, search_priority, featured_posts,
+featured_replies, dm_override, pulse, forensics, api_tokens, scheduling,
+mentions, follow_all, bulk_cleanup, trash, sessions, lookalike, radar,
+sign_in_as, managed, membership, mood, backup, maintenance, author_any,
+avatar_gift, joined, checkmark, bless_reaction, banner_anim, profile_song,
+gold_bubbles, engagement_xray, owner_strip, peek.
+
+- Scope per key in settings (`superadmins.scopes`): `members` | `root` |
+  `off`. Defaults: `sign_in_as, managed, membership, mood, backup,
+  maintenance, author_any, avatar_gift, owner_strip, peek` default to
+  `root` (the five root-only areas cole named — membership, instance
+  mood/backup/maintenance, author-permission, managed accounts, getting
+  into accounts — plus the wave-5 root surfaces); everything else defaults
+  to `members`; nothing defaults to `off`.
+- **Floor: root always has every power.** Scopes and overrides only ever
+  control what granted members get; nothing can lock @a out, including
+  membership management.
+- Per-member overrides (settings `superadmins.overrides`, keyed by user
+  id): `allow` / `deny` per power. Resolution: root → member override →
+  global scope. An `allow` override on a root-default power (e.g.
+  sign-in-as) is exactly how @a hands one trusted member that power.
+  Kicking a member clears their overrides.
+- Portal Permissions tab (root only): global 3-way segmented controls per
+  power (audited `godmode_power_scope`), then "Customize per member" with
+  Inherit/Allow/Deny per power, "Clear all their overrides", and **"Turn
+  off all permissions"** (one confirm → a deny override on every key,
+  audited as one `godmode_power_overrides_disable_all` entry; the member
+  keeps membership and account-type visuals; reversible via clear-all).
+  Neither bulk button renders for the root target.
+- The portal Overview powers list and the invite onboarding list are both
+  generated from the registry + scopes + the viewer's overrides, so
+  neither ever promises a power that's toggled away. The onboarding list
+  is grouped (Powers / Style / Senses / Control) and shows only
+  members-scoped powers, plus one line that the root holds further powers.
+- Angel-badge customization is root-only **by design, not a toggle** —
+  it's @a's emblem control, deliberately outside the registry.
+
+## Perks (Dec 13, 11:56) — godmode pieces without membership
+
+Root-only portal tab "Perks": pick any local account by handle, toggle
+items on/off; stored in settings `user_perks: { [userId]: string[] }`,
+audited (`godmode_perk_set`, and `godmode_perks_cleared` for the
+**"Remove all perks"** button; root can't be a target). The grantable set
+is the cosmetic/personal subset — `PERK_KEYS`: avatar_own, post_style,
+profile_style, joined, checkmark, emoji, vault, backdate, trash, ghost,
+banner_anim, profile_song. Anything that acts on other accounts or the
+instance is excluded from the checklist entirely.
+
+- Gates consult perks transparently: `canUse`/`canUseAccount` fall back to
+  `hasPerk(userId, key)` for non-members, so a perk holder's posts are
+  styled, their deletes go to trash, their emoji serve, etc., through the
+  same code paths as members.
+- The checkmark perk is **visual only**: no verified_type, no
+  is_blue_verified change — the injected script draws the radiant gold
+  check for names in `tidy.godmode.checkmarks` (godmode names + checkmark
+  perk holders).
+- Perk holders get a self-edit surface at `/account/perks` (linked from
+  the account pages list when the viewer holds any perk): the same
+  editors, gated per held perk, delegating to the same portal actions
+  with the target-another-account branches unreachable (the request's
+  `name` field is stripped server-side).
+- Cole's use case: @cluck can hold e.g. post styling + the checkmark
+  without being a godmode member.
+- **Perks and membership are independent systems**: kicking godmode never
+  touches perks; removing perks never touches membership. Perks show on
+  the admin user view for godmode actors (`userGodmodeState.perks`).
+
+## Features 1–9 (the original brief)
+
+1. **Free everything** — choke points: `ads.ts` createAd (budget forced
+   to 0 before the min-spend check, so the row records 0), `marketplace.ts`
+   createRequest (offer and fee zeroed before insert, so refund/settle
+   agree), placeBid/settleAuction (a godmode bidder's escrow is recorded
+   in the new `handle_auctions.high_escrow_cents` column as 0; outbid
+   refunds and settlement use the escrow, so a godmode winner settles at
+   0 and the seller/house split is computed on 0), `business.ts`
+   buyListing (price 0), `orgbiz.ts` submitOrgHashflag (price 0 recorded
+   on the row, so a reject refunds 0). The money layer already no-ops on
+   ≤0 amounts, so 0-amount rows in handle_sales/money_transfers are the
+   honest ledger record; no fake "free" marker was invented.
+2. **No rate limits** — `ratelimit.ts`: `chargePostCost` and `limitApi`
+   return early for `canUse(viewer, "rate_limits")` (staff already
+   bypassed limitApi; this extends it to role-less godmode accounts).
+   Viewer-holding `hit()` sites exempted the same way: money-page.ts (3),
+   note-appeals.ts, migration-page.ts, and the 5-renames/day username
+   limit in account-settings.ts. `hit()` sites with **no viewer** (auth
+   buckets in cap.ts, the chat socket endpoint, federation, migration
+   auth, and the password/code buckets inside reauthenticate) still apply
+   — documented descope: there is no account context to exempt there.
+3. **Sign-in-as** — `impersonate.ts` machinery (already existed — wired):
+   the local-superadmin refusal was replaced with a **root-only** gate
+   (Dec 13, 11:47 restriction: getting into anyone's account is @a only,
+   server-side, not just UI). `startImpersonation()` was extracted so
+   managed accounts reuse it. Refuses superadmin targets, keeps the
+   reauthentication (password + 2FA), the banner/exit UX, 60-minute
+   sittings, and audits start/stop. admin.html's existing sign-in-as UI
+   is gated on `me.superadmin_home`, which admin.ts now returns as
+   `isRootViewer(a)`.
+4. **Owner badge → Angel Badge** — see the angel badge section below.
+5. **God-view links** — admin user page links godmode actors to the
+   account's money history (Money Console) and business analytics
+   (Business Console). Per-account analytics (`/i/account_analytics`) is
+   own-account-only in the codebase, so no per-target analytics link
+   exists to wire — documented, not rebuilt.
+6. **Full self-management** — own username change allowed (the
+   account-settings blanket refusal was replaced: renaming *into* a
+   superadmin name is refused for non-superadmins; a superadmin renaming
+   itself is allowed, with the UI/README warning that renaming @a away
+   from "a" stops it matching the root entry — the grant UI is the
+   remedy); self-assign any badge incl. Owner (portal My godmode +
+   admin setBadge lifted for superadmin actors, "owner" requires a
+   superadmin target); own follower/following counts editable
+   (`setMyCounts`; the post count has no override field in admin-tools —
+   countsOf only supports followers/following — so posts are not
+   editable, documented); content limits bypassed at the choke points
+   (checkLength early-return, daily caps and mention limits skipped in
+   createPost, profile text limits raised in rest.ts updateProfileText,
+   boolean feature switches forced on in shell.ts clientSwitches);
+   **immunity**: admin.ts `guard()` already refused superadmin targets
+   for non-superadmin actors (kept); blocks/mutes against superadmin
+   accounts are **refused** in blocks.ts setBlock/setMute (the code
+   supports refusal cleanly; a refused block is also the honest signal);
+   setRole's last-admin guard no longer blocks a superadmin actor's
+   self-edits (their standing comes from the list, not the role).
+7. **Stealth** — `users.hidden` + preferences `godmode_hide_from`
+   (feature 39). Choke point: `stealthFor(viewerId)` in blocks.ts, folded
+   into `outOfView()`, which already feeds timelines, search, follow
+   lists, suggestions, likes/reposts lists. Full stealth hides the
+   account from every other viewer (guests included); godmode viewers
+   always see through it; per-person stealth hides it only from the
+   named accounts. Admin user lists additionally exclude hidden and
+   godmode accounts for non-superadmin actors (Rule B). **Covered**:
+   timelines, profile reads through the user-visibility helpers, people
+   search, suggestions, follower/following lists, admin lists. **Not
+   covered**: a direct link to a specific post still resolves for someone
+   who already has it if the post query doesn't pass through outOfView
+   (most do); the hidden account's likes on others' posts stay visible
+   and attributed — the codebase has no clean unattributed-like path, so
+   per the brief they're left as-is and documented here.
+8. **Grant/revoke → invitations** — see the invitation flow below.
+   Revoke is the portal's first-class **"Remove from godmode"** action
+   (root only): immediate (next request), clears the member's approver/
+   gate config and permission overrides, releases each vaulted handle as
+   a normal 30-day `reserved` handle_listings row (the same insert shape
+   the marketplace uses), turns stealth off, and records the removal in
+   settings `superadmins.removals` (last 20, shown in the portal member
+   list history). Root can never be kicked; a kicked account can be
+   re-invited.
+9. **Beyond-admin powers** (godmode-admin.ts, gated on the superadmin
+   flag via `godOnly`, bypassing staff-permissions tiers):
+   force-rename any account (staffHandleProblem validation + taken check
+   + username_changes row in one transaction; the old handle follows the
+   normal freed-handle rules — it becomes a held/released handle exactly
+   as a voluntary rename's does); edit any post's text (post_versions
+   row + edit_count/edited_at bump — the edited marker already existed —
+   with no window/count/ownership limits); hard-delete any post (the
+   existing admin deletePost path); resurrect a deactivated account
+   (deactivation is reversible in the data model — status +
+   deactivated_at, and sign-in within 30 days already reverses it — so
+   resurrect clears both, audited); grant any badge type to any account
+   (setBadge lifted for superadmin actors incl. "owner").
+   **Restore of soft-deleted posts: descoped with finding** — posts are
+   hard-deleted only upstream; `posts.hidden` is a visibility flag, not
+   a deleted state. Godmode accounts' *own* posts get a real trash via
+   feature 23 instead.
+
+## Login gate (features 3-refined, Dec 13, 11:24) + login alerts (24)
+
+- Any superadmin account with an approver set is gated; no approver = no
+  gate. **@a's approver is preset to `cluck`** in the settings defaults
+  (`superadmins.approvers: { a: "cluck" }`). @cluck's own login is not
+  gated (it's not a superadmin account). Master switch:
+  `superadmins.login_gate` (default on). A gone/suspended approver lifts
+  the gate rather than locking the account out.
+- `login_requests` table (id, user_id, approver_id, claim, status
+  pending/approved/denied/expired/claimed, ip, user_agent, created_at,
+  expires_at ≈10 min, decided_at/by). One choke point:
+  `holdSession()` in login-gate.ts — every proven sign-in path passes
+  through it: password (passwordStep, used by the old /sessions flow,
+  OAuth, and the onboarding dialog), the direct /login form, the second
+  factor (answerChallenge), and passkeys. It destroys the just-minted
+  session row and returns a claim; a second sign-in while one is
+  outstanding joins the existing claim instead of expiring the first
+  waiting page.
+- The waiting page `/account/login-wait/<claim>` polls; on approval,
+  `claimLogin` mints the real session in that response (no live token is
+  ever stored in a row) and records the sign-in. Deny/expiry → plain
+  failure message. Existing sessions are untouched; the gate guards
+  password sign-ins only, so impersonation/Open-as is never blocked.
+- Approval surfaces (one data source, three doors): the standalone
+  `/account/login-approvals` page (linked from the account pages list
+  when the viewer is someone's approver — **no admin role needed**), the
+  portal's Login approvals tab, and the admin console's slim Superadmins
+  section. The approver is set/changed by the account itself (portal /
+  approvals page) or by root; validation: local, not self, not another
+  superadmin.
+- The onboarding sign-in dialog has no waiting page of its own: a gated
+  sign-in there returns a field message carrying the waiting-page URL.
+  After a gated OAuth sign-in is claimed, the app flow restarts signed
+  in. Both documented here per the honesty rule.
+- **Recovery** (also in BUILD-REPORT because the package README is
+  silent): if an approver is lost, root @a resets anyone's approver from
+  the portal; if @a's own approver is lost, flip `superadmins.login_gate`
+  to false in the `settings` table (the row with key `superadmins`,
+  JSON value) and restart the server, or clear `approvers.a` the same
+  way — then sign in and set a new approver.
+- **Login alerts (24)**: `recordSignIn` (login-history.ts) — the single
+  hook every completed sign-in passes through, including claimed gated
+  logins — sends the account a staff-message notice on every sign-in,
+  with a distinct "new device or address" wording when no earlier
+  login_events row matches the same ip + user-agent. Gated on the
+  `sessions` power.
+- Audit: `login_gate_request`, `login_gate_approve`, `login_gate_deny`,
+  `login_approver_set`, `login_approver_clear`.
+
+## Invitation flow + angel animation (Dec 13, 11:26)
+
+- Inviting (root only — Dec 13, 11:28: granted members see the member
+  list but no invite/revoke controls) creates a pending invitation in
+  settings (`superadmins.invites`), not a grant. Accepting through
+  onboarding activates it. Revoke cancels pending invites and kicks
+  active members alike.
+- On the invitee's next page load, the injected script flies an inline
+  SVG angel down to center screen, holding a sign reading exactly
+  **"You have been invited to godmode"**, with a "Get started" button and
+  a dismiss X. Shown state is recorded server-side in the invite record
+  (`takeInviteShown` via the tidy data surface), so it shows at most
+  once per pending invite; dismissing doesn't decline — the invite stays
+  reachable from the account pages list ("Godmode invitation").
+  prefers-reduced-motion: the card appears centered, no flight.
+- Onboarding at `/account/godmode` (consoles' visual family): step 1 is
+  the grouped registry-generated powers list; step 2 (required) picks
+  the login approver (validated: exists, local, not self, not another
+  superadmin). The create-an-alt path is the documented manual step —
+  the signup flow can't return cleanly, so the page says: create the
+  alt, sign back in, come back, type the handle (the link opens signup
+  in a new tab). Accept validates the approver *before* granting, then
+  grants + saves approver + clears the invite in one settings mutation,
+  audited. Decline marks the invite declined; the inviter sees outcomes
+  in the portal's Superadmins tab.
+
+## Godmode Portal (/godmode) + design pass
+
+Standalone console in the consoles family (own page `godmode-console.html`,
+served by `godmodePortalPage`; non-superadmins get the standard
+not-available page). Entry points: the account pages list (tidy.ts
+menuLinks, superadmin viewers only) and a link from the admin console.
+Tabs: Overview / Superadmins / Login approvals / My godmode / Post style /
+Profile style / Handle vault / X-ray / Danger / Instance Pulse / People /
+My emoji / Featured / Instance (root) / Managed accounts (root) /
+Permissions (root) / Perks (root). The admin console keeps a slim
+Superadmins section (summary + pending approvals + portal link) over the
+same actions — no duplicate logic.
+
+Design (Dec 13, 11:49): dark luxe within the console family — deep
+charcoal radial backdrop, glass cards (translucent surfaces + backdrop
+blur), gold gradient hairline borders and layered shadows, gold gradient
+title/stat text, a gradient nav hairline with a gold active-tab bar,
+220 ms tab fade/slide, cards lift on hover, custom gold switches and
+segmented controls, the current angel badge image in the header next to
+"Godmode", mono for handles/ids. Overview is the throne room: hero card
+with the member's avatar (gold ring), badge, Root/Member standing,
+approver status, and the effective-powers count with pills. CSS + inline
+SVG only, no external assets; all motion respects prefers-reduced-motion.
+
+## Angel badge (feature 4 evolved, Dec 13, 11:31) + special checkmark (28)
+
+- Every godmode account carries verified_type `owner`; model.ts's
+  verificationInfo uses the badge label from settings as its sheet text,
+  and badgeList adds the angel badge (served at `/public/godmode-badge`)
+  as a custom-badge-style entry, ordered/hidden per the account's
+  profile style badge arrangement.
+- Root-only customization (portal Superadmins tab): icon from a built-in
+  set (wing, halo, star, feather, crown — single-path SVGs), an uploaded
+  image (sniffImage, PNG/GIF/WebP, ≤256 KB), label text (default
+  "Godmode"), color (default gold #e2b719). Stored centrally in settings
+  (`superadmins.badge`); applies to all godmode accounts at once.
+  Granted members don't see the controls.
+- The **special checkmark (28)** is separate: the fixed account-type
+  mark. Server-side, godmode accounts report verified with the owner
+  type; the distinct radiant look is drawn by the injected script
+  (gold halo check span) for names in `tidy.godmode.checkmarks`.
+  **Client limitation (documented as with feature 4)**: surfaces the
+  pinned client renders purely from its own badge assets show the owner
+  type through the closest existing path; the radiant styling and the
+  angel image ride the injection layer and the badge URL respectively.
+
+## Client injection (features 2, 10, 11 + everything visual)
+
+One script, `GODMODE_SCRIPT` in tidy.ts, appended to shell.ts's
+BOOT_SCRIPTS for signed-in viewers, reading `window.__XITTER__.tidy.godmode`
+(built by `godmodeClientData` in godmode.ts: names, me/root/peek flags,
+badge, spotlight, mood, per-account styles, checkmarks, the viewer's own
+emoji map, pending invite). It transpiles clean under Bun.Transpiler
+(verified by extraction) and every behavior honors prefers-reduced-motion.
+
+- **Profile click animation (feature 2)**: capture-phase click listener —
+  clicks on links to a godmode account's profile play a ~1 s golden ring
+  burst + sparkles around the avatar; navigation is never blocked.
+  Covered wherever profile links/avatars render in the client (timeline
+  avatars/names, profile headers, search results, lists) because it keys
+  on the href, not the surface.
+- **Golden identity (10)**: godmode display names get an animated gold
+  gradient (or the account's chosen name font/gradient from its profile
+  style); avatars get the ring/shape/overlays from the avatar system.
+- **Post styling system (11, upgraded Dec 13, 11:36)**: `posts.style`
+  jsonb, stamped at creation from the author's account default
+  (`users.preferences.post_style`, cleaned by post-style.ts), serialized
+  as `xitter_style` on the post object. Options: frame
+  none/gold/rainbow/neon/frosted; background none/gold tint/dark
+  gradient/accent tint; text normal/shimmer-gold/serif/mono; entrance
+  fade/slide/rise-glow/none (IntersectionObserver); golden particle
+  burst on liking a godmode post; signature line (escaped; 80 chars
+  granted, 500 root). Portal Post style tab: default picker with live
+  preview + per-post Restyle list. Root can restyle any godmode
+  account's default and posts. **Composer picker: descoped with
+  finding** — the compose request has no clean field to carry a style
+  through; portal restyle is the path.
+- **Spotlight (12)**: settings value (post id + by + at + text snapshot);
+  injected dismissible card at the top of /home; one per instance, new
+  replaces old; owner or root clears.
+- **Mood banner (34)**: part of the same injected layer (below).
+
+## Profile styling + avatar system (Dec 13, 11:38–11:42)
+
+`users.profile_style` jsonb, cleaned by `cleanProfileStyle` in
+profile-style.ts with safe defaults; served to the injection layer by the
+public JSON route `/godmode/profile-style/<name>.json` (data bytes never
+inlined; background image via `/godmode/profile-bg/<name>`).
+
+- Page background: none / two-color gradient / animated aurora / uploaded
+  image (validated ≤512 KB, dimmed). Banner: plain / shine sweep /
+  parallax / gradient overlay, plus the wave-5 animated banner (53).
+  Display name font + optional animated gradient with pickable stops.
+  Bio: accent links + optional scrolling marquee (escaped, fixed speed).
+  Showcase row: up to 4 post ids, renders only still-visible posts.
+  Intro animation: none / banner sweep + avatar drop-in / golden reveal.
+  Widget card: custom title/body or a live stat (account age in days /
+  total views). Badge arrangement: which of angel badge / godmode check
+  show, and their order — the holder can hide both; root still sees true
+  status in the portal (model.ts applies arrangement in the badgeList /
+  is_blue_verified paths).
+- **Avatar system**: one `avatar_shape` setting (19 clip-path shapes:
+  circle, squircle, rounded, rectangle, pill, arch, teardrop, triangle,
+  diamond, parallelogram, pentagon, hexagon, octagon, shield, star,
+  starburst, heart, flower, crescent — several are polygonal
+  approximations at small sizes, heart/flower/crescent/teardrop/arch
+  most visibly), applying **everywhere the avatar appears** (timelines,
+  posts, replies, lists, search) because the injection keys on the
+  author, not the page. Overlays (stackable inline SVG): halo (gentle
+  bob), angel wings (behind), crown. Effects: clip-path morph to 1–2
+  picked alternates, slow spin, hover pop; ring styles none/solid/
+  double/dashed/animated gradient with a validated hex color — this one
+  ring system replaces wave 1's separate shimmer ring (its defaults are
+  the wave-1 look: solid, #e2b719).
+- **Crown + effects are personal** (Dec 13, 11:42): crown style
+  classic/spiky/tiara; crown jewel = gem/star/heart/bolt or the account's
+  own initial, with a jewel color picker; halo and wings tints per user
+  (default gold). Grouped under "My avatar" in the editor with a big live
+  preview; root can override from the Superadmins side like other styles.
+- **Avatar gifting** (Dec 13, 11:42): root can apply the avatar block of
+  a profile style to ANY account (portal Instance tab, handle lookup →
+  Avatar style; actions avatarGift/setAvatarGift, audited
+  `godmode_avatar_gift_set`/`_clear`). Rendering applies to any account
+  that HAS a style set (the profile-style JSON gate was relaxed from
+  godmode-only to style-presence). Recipients can't edit or remove it
+  themselves — unless they hold the avatar_own **perk**, which is the
+  self-edit side of the same system. Badges/check/stealth never leak to
+  recipients: only the avatar block is merged.
+- Coverage honesty: injection reaches the pinned client's profile page
+  and every avatar the client renders; server-rendered surfaces get the
+  badge/verified-type treatment via model.ts, but profile backgrounds,
+  marquees, showcases and intro animations are injection-only.
+
+## Waves 1–2 (features 10–29 not covered above)
+
+- **13 Broadcast**: one staff_messages row per eligible local account
+  (non-suspended, non-deactivated) in one transaction — that's the
+  machinery the notices/bell actually reads. One per day per account;
+  root exempt. Portal button + confirm + last-broadcast time; audited.
+- **14 Limit exemptions round two**: media size caps skipped where a
+  viewer/uploader is available (media.ts INIT, GIF-proxy, and assembled
+  image finalize) through the rate_limits power; boolean feature
+  switches forced on in shell.ts clientSwitches (valued switches keep
+  their values). **No server-side video *duration* cap exists** in this
+  codebase (only size + transcode settings) — nothing to exempt;
+  documented here.
+- **15 Smite**: portal Danger tab; typed-handle confirmation; refuses
+  superadmin accounts, @money (via settings money.feed), @cluck, and
+  self. Uses the admin deleteUser pattern (retireAccount for a
+  suspended-not-deactivated account, then `delete from users`; FK
+  cascades do the rest — the deepest deletion the existing machinery
+  supports; rows in tables without cascades to users, e.g. audit_log,
+  keep their actor references nulled by FK design).
+- **16 Sessions**: portal My godmode lists own sessions (device/ip/last
+  seen as recorded in the sessions table) with revoke-one and
+  revoke-all-others, plus own login history from login_events.
+- **17 Profile theme: DROPPED** (Dec 13, 11:31 — profile themes already
+  exist; godmode accounts use them normally).
+- **18 Backdating**: portal re-date of own existing posts (granted: past
+  only, ≤2 years; root: anything). **New-post backdating via the
+  composer: descoped with finding** — createPost has no clean
+  created_at override path (ids are time-ordered; a forged timestamp
+  would fight the id ordering), portal re-date is the path.
+- **19 Handle vault**: handles stored in preferences `vault`; reserve is
+  free and permanent (no expiry), swap goes through changeUsername's
+  integrity path with the vacated handle landing in the vault.
+  Availability checks respect other accounts' vaults in changeUsername,
+  sign-up (invites.ts checkSignup), and marketplace renames
+  (`vaultedByOther` in godmode-guards.ts, a leaf module so invites.ts
+  can use it without an import cycle).
+- **20 Profile X-ray**: portal visitors list from profile_visits (most
+  recent first) + per-post X-ray (views, likes, reposts, replies,
+  bookmarks, quotes, edit count, hidden/trashed state). Profile visits
+  *driven by a specific post* aren't recorded per post — not shown,
+  documented. Wave 5 added likers/bookmarkers (56).
+- **21 Ghost reading**: `ghostReading()` — post views (postsByIds skips
+  writing post_views rows) and profile visits (graphql.ts skips the
+  profile_visits insert) aren't counted; toggle in the portal, default
+  on, through the `ghost` power (so perk holders ghost too). **Chat
+  read receipts: descoped with finding** — XChat messages are sealed
+  encrypted events; receipts are client-built events the server relays
+  but doesn't originate, so there's no server receipt to suppress.
+- **22 Radar unlimited**: the v1 cap of 10 is skipped for godmode orgs
+  in both enforcement sites (business.ts radar_add, consoles.ts
+  radarAdd) via the `radar` power. **Match notifications: descoped
+  with finding** — Radar is saved-search only; no match-scanning
+  machinery exists to hook.
+- **23 Self trash**: posts.ts deletePost sends a godmode account's own
+  posts to `posts.trashed_at` instead of hard-deleting; timelines
+  exclude trashed posts at the central select; the portal Trash section
+  restores or hard-deletes, and lazily purges anything older than 30
+  days on read. Non-godmode deletion unchanged.
+- **25 Aura boost**: ranking.ts rankedFeed — authors with the aura
+  preference on (and the `aura` power) get a ×1.6 factor in the per-post
+  scoring CTE, alongside the existing social/topic/affinity factors.
+  Default off.
+- **26 Lookalike shield**: `lookalikeOfGodmode` (godmode-guards.ts) —
+  foldGlyphs + separator-drop + leet swaps (0→o, 1→l, 3→e, 4→a, 5→s,
+  7→t, @→a, $→s) against godmode handles and all vaulted handles;
+  wired into changeUsername and sign-up for non-godmode accounts.
+- **27 DM edit/unsend: descoped with finding** — XChat messages are
+  sealed encrypted events the server only stamps; server-side edit or
+  unsend of message content is infeasible. Never attempted on other
+  people's messages either.
+- **29 Custom joined date**: `users.joined_display` override used by
+  model serialization (legacyUser + GraphQL user created_at); the real
+  created_at never changes. No range limit for anyone (cosmetic).
+
+## Wave 3 (features 30–40)
+
+- **30 Instance Pulse**: portal tab assembling one river (latest 200,
+  manual refresh) from audit_log (80) + posts (40) + signups (25) +
+  handle_sales (25) + login_events (40, godmode accounts' logins
+  excluded per ghost/stealth). Only godmode sees it.
+- **31 DM override**: `mayMessage()` in chat.ts — a godmode sender
+  (through `dm_override`) returns true before the recipient's
+  allow_dms_from refusal; blocks still block (checked earlier). The
+  same function now also enforces timeouts for timed-out senders (32).
+  Injection: conversations with godmode accounts in the inbox get the
+  gold edge + float first; a conversation whose header handle is
+  godmode gilds the conversation surface. **Per-bubble attribution in
+  group chats not attempted** (see 55).
+- **32 Timeout + Shadowban**: **shadowban already existed — wired**:
+  `users.shadow_banned` (admin setShadowBan, blocks.ts shadowedFor,
+  search/users exclusions) is the same column the godmode actions write.
+  Timeout is new: `users.timeout_until` + `timeout_reason`, enforced
+  lazily at action time (posts.ts createPost refuses with error 326;
+  chat mayMessage refuses). Both refuse godmode/@money/@cluck targets
+  (`protectedTarget`), both audited with reason + duration, active
+  states listed with lift buttons in the portal People tab and on the
+  admin user page (userGodmodeState).
+- **33 Heaven lounge: descoped with finding** — chat.ts has no room
+  concept at all (DM-pair based); there is nothing to gate.
+- **34 Instance mood (root)**: settings `mood` {text, link, accent};
+  injected dismissible banner for every signed-in user + the accent on
+  injected surfaces (the injected theme only — stock client chrome
+  isn't reachable; documented). Audited.
+- **35 Watchlist**: preferences `godmode_watch` {accounts, keywords},
+  cap 50 for granted, root exempt; `notifyWatchers()` runs from
+  createPost for every author (watchers watch normal accounts too) and
+  notifies via staff_messages.
+- **36 Custom emoji**: `godmode_emoji` table; upload validated like
+  hashflags (sniffImage PNG/GIF/WebP ≤256 KB), cap 20 for granted, root
+  exempt; served at `/godmode/emoji/<name>/<code>` gated on the
+  author's current `emoji` power (so revoking the power unpublishes
+  them); the injected renderer replaces `:shortcode:` in the author's
+  own posts only — others typing the code get plain text. Server-
+  rendered post bodies have no shared text-render helper to hook —
+  injection is the surface; documented.
+- **37 Follower forensics**: followers list with follow timestamps
+  (follows.created_at), CSV export, new-follower count over 28 days,
+  blocked-by count (count-only, from the blocks table). **Lost-follower
+  count: not recorded anywhere** — follows rows vanish on unfollow; the
+  action returns an explicit note saying so instead of a fake number.
+- **38 API tokens: already existed — wired**: `api_tokens` (SHA-256
+  hashes, read/write scopes, last_used_at) with its own /account/api
+  page. The portal lists + revokes the account's own personal tokens
+  (client_id null); creation stays on /account/api, which the portal
+  links to.
+- **39 Per-person stealth**: see feature 7 (preferences
+  `godmode_hide_from`, ≤100 validated names; full stealth wins when
+  both are set).
+- **40 Featured reply**: `posts.featured_reply_id`; portal set/clear
+  (validates the reply belongs to the post); the injection floats the
+  featured reply to the top of the thread with the gold tag
+  (best-effort DOM move). The post's author can't remove someone else's
+  feature — unfeature is godmode-only; audited on others' posts.
+
+## Wave 4 (features 41–48)
+
+- **41 Follow everyone**: one insert-select — respects blocks both ways
+  (NOT EXISTS either direction), skips suspended/deactivated; reports
+  the count. Unfollow-all keeps godmode accounts + @cluck + @money
+  followed (helper/settings-derived keep-list).
+- **42 Golden replies**: `replies()` in posts.ts orders godmode authors'
+  replies first (authors resolved through the `golden_replies` power +
+  their toggle, default on), then by id. The recursive tree read
+  (repliesBelow) feeds the client's own tree assembly, which re-orders
+  by reply links — the float applies to the direct-replies list the
+  server orders; documented.
+- **43 Search priority**: searchUsers orders godmode matches first
+  (merged-list membership), ahead of exact-handle and follower-count
+  keys; the godmode check shows via the owner verified type. **No
+  separate "Godmode" result group** — the search UI has no grouping
+  concept; first-position only, documented.
+- **44 Bulk cleanup**: portal tool — count preview by date range and/or
+  keyword, then execute through self-trash (trashed_at), with one audit
+  summary entry.
+- **45 Instance backup (root)**: **already existed — wired**:
+  backups.ts `createBackup()` (pg_dump custom format into the backups
+  dir). `/godmode/backup` awaits a fresh backup and streams it to the
+  signed-in root session only, audited. Contents = exactly what the
+  existing machinery makes: the database dump, no media/data dirs.
+- **46 Maintenance mode (root)**: **already existed — wired**: the
+  instance's own `operations.maintenance` + `operations.message`
+  settings, gated in server.ts. The portal action drives that switch
+  (no parallel setting); the server gate gained a godmode exemption so
+  godmode accounts keep full access while everyone else gets the
+  maintenance page.
+- **47 Scheduling unleashed**: scheduled.ts — queue cap tiers through
+  the `scheduling` power (normal 100 / godmode members 1000 / root
+  unlimited); recurrence is new: `scheduled_posts.recur` ('daily' |
+  'weekly'), settable at creation (vars.recur, godmode only) or from
+  the portal's Scheduled posts box (My godmode tab: list + per-post
+  repeat select); the runner re-queues one period out after a
+  successful post, based on the later of the original time and now, so
+  a runner outage doesn't replay a backlog.
+- **48 Mention alerts+: already existed — documented**: quote-post
+  notifications already exist (notifications.ts unions quote posts with
+  reason 'quote'), and notification entries are individual — no
+  batching/grouping exists in this codebase to exempt godmode accounts
+  from. Nothing to change.
+
+## Features 49–51 + the root-only restriction
+
+- **49 Featured posts**: `posts.featured_by` / `featured_at` (+ index);
+  gold "Featured" tag via injection (`xitter_featured` on the post
+  object) and the instance wall at `/featured` (newest feature first,
+  trashed posts excluded). Portal tool by post id is the guaranteed
+  path; the injection also tags featured posts in timelines. Featuring
+  someone else's post notifies its author (staff_messages) and is
+  audited; featured state survives edits; the author can't unfeature a
+  godmode-set feature; the feature dies with the post (FK ON DELETE SET
+  NULL). Granted accounts are capped at 25 concurrent features of
+  *others'* posts; own posts uncapped; root uncapped. **Profile
+  Featured strip: not built** — profiles have no section mechanism to
+  hang it on; the /featured wall + the tag are the surfaces, documented.
+- **50 Root author permission**: at the shared checks in posts.ts —
+  editPost (root edits any post; audit `godmode_root_edit_post`),
+  deletePost (root hard-deletes any post; `godmode_root_delete_post`),
+  setPinned (root pins any post onto *its author's* profile;
+  `godmode_root_pin_post`), setPinnedReply (pin/unpin a reply in any
+  conversation; `godmode_root_pin_reply`), setReplyHidden (hide/show
+  replies in any conversation; `godmode_root_hide_reply`), and the
+  portal's restyle/re-date (root acts on any godmode post). Granted
+  godmode keeps feature 9's admin-style edit-any-post with its audit
+  trail — the distinction stands: root = author-level (the author's own
+  controls just work), granted = admin-style. Post *visibility*
+  (posts.hidden) is an admin-console action, not an author check, so it
+  stays admin-style for everyone. Every root author-level action on
+  someone else's post writes an audit entry.
+- **51 Managed accounts (root)**: `users.managed_by` (FK + partial
+  index). Portal Managed accounts tab: create via auth.ts `createUser`
+  (no email verification; password set in the form or generated and
+  shown once), Open-as via startImpersonation with a 30-day sitting
+  (no approval, no time limit; the login gate never applies — it guards
+  password sign-ins only), reset password (sets the hash, deletes the
+  account's sessions, audited), delete (typed-handle confirm,
+  retireAccount pattern, audited). managed_by shows only in the portal
+  and to godmode actors in admin. A managed account's godmode invite is
+  completed the honest way: @a opens the managed account's session and
+  accepts from inside it. Cole's @patches use case is exactly this.
+- **Restriction (Dec 13, 11:47)**: sign-in-as and Open-as are root-only,
+  server-side. Granted godmode = everything except (1) inviting/kicking
+  members, (2) instance mood/backup/maintenance, (3) author-permission
+  on any post, (4) managed accounts, (5) getting into accounts.
+
+## Wave 5 (features 52–58)
+
+- **52 Bless reaction**: parallel table `post_blessings` (likes don't
+  generalize to a second kind). Portal action blessToggle through the
+  `bless_reaction` power; the post object carries `xitter_bless:
+  {count, mine}`; godmode viewers get a halo bless button in the post
+  action group (injected), everyone sees the gold count chip; the
+  author is notified ("Your post was blessed by @name") and it's
+  audited.
+- **53 Animated banner**: profile_style gains banner_anim data/mime —
+  GIF via sniffImage, MP4/WebM via magic bytes; caps 4 MB granted /
+  16 MB root-target; served at `/godmode/banner-anim/<name>` gated on
+  the author's current `banner_anim` power; the injection swaps the
+  profile banner (img for GIF, muted looping video otherwise). Also a
+  grantable perk.
+- **54 Profile song**: profile_style song data/mime/title; sniffed
+  audio (MP3/Ogg/WAV/M4A); caps 2 MB / 8 MB; served at
+  `/godmode/profile-song/<name>` under the same gate pattern; the
+  injection adds a play/pause chip — an Audio element is only created
+  on first click, never autoplay. Also a grantable perk.
+- **55 Gold chat bubbles**: conversation-level only — inbox rows for
+  godmode conversations get the gold edge + float first, and an open
+  conversation with a godmode account gilds the conversation surface.
+  **Per-bubble tinting descoped with finding**: XChat bubbles are sealed
+  client-rendered events; per-message author attribution isn't reliably
+  in the DOM the injection can key on.
+- **56 Engagement X-ray**: the portal xray action adds likers +
+  bookmarkers (latest 100 each, from the existing likes/bookmarks
+  tables) when the viewer has the `engagement_xray` power; the console
+  X-ray tab renders both lists.
+- **57 Owner strip (root)**: portal action `vitals` (owner_strip
+  power): online now = distinct user_id in sessions with last_seen_at
+  within 15 min; posts today; signups today; reports open. The
+  injection renders the strip at the top of /home for root only,
+  refreshes every 60 s, and carries the "Peek as a regular user"
+  button.
+- **58 Peek mode (root)**: preference `godmode_peek`. Presentation mask
+  only — the account's server-side flag is never touched. While
+  peeking: godmodeApi refuses every godmode action except
+  setPeek/overview/me ("You're peeking — godmode powers are off until
+  you exit peek mode."), and the injected script does nothing but hide
+  godmode/perks/invitation links and render the exit chip (the mask's
+  one visible control, by design). **Documented limit**: the admin
+  console is a separate staff surface outside the mask.
+
+## Rule B — unlisted
+
+Godmode accounts never appear in public counts, member lists, or
+"accounts on this instance" surfaces: admin user lists exclude them
+(and hidden accounts) for non-superadmin actors, and public surfaces
+only ever meet them through the visibility helpers above. They're
+listed inside the Godmode Portal and to superadmin actors. (The
+max_godmode cap from the 11:29 message was removed at 11:31 — there is
+no cap and no invite refusal at a count.)
+
+## Rename warning
+
+If @a renames itself away from "a", it stops matching the code-level
+root entry. The portal and this report carry the warning; the remedy is
+the grant UI (root grants the new name first, or settings are edited
+server-side). Nothing silently prevents the rename — cole's order.
+
+## Verification
+
+- `bun build src/server.ts --target=bun` passes.
+- `bun run test:unit`: **382 pass / 6 skip / 2 fail — exactly the
+  baseline** (the 2 fails are the pre-existing oauth-metadata network
+  tests, confirmed identical on a pristine 1a2a904 worktree; the sandbox
+  has no live network for them). One fixture update was needed:
+  scripts/test-conversation-publication.ts's SQL mock now models
+  createPost's widened author select (timeout enforcement) and the
+  author-name lookup — the test's own assertions are unchanged.
+- Parse checks pass for every touched/new HTML file (admin.html,
+  godmode-console.html, perks.html) and for the extracted GODMODE_SCRIPT.
+- The regenerated package was test-run in throwaway worktrees at BOTH
+  649ff99 and 1a2a904: the script's own bundle check (bun build + parse
+  check) passed and **all 60 payload files landed byte-identical to
+  HEAD** in both runs.
+- SQL review by eye caught and fixed three real bugs before commit: a
+  missing comma in the central post select, two staff_messages inserts
+  using a nonexistent `created_by` column (the column is `actor_id` —
+  one would have silently swallowed watchlist notifications), and three
+  audit inserts using `target_id` (the column is `target`).
+- **Not runtime-tested against a live Postgres/Docker** — no database
+  in the sandbox. First real run is cole's NAS, as with v1/v2. Nothing
+  deployed, nothing pushed.
