@@ -1285,3 +1285,176 @@ server-side). Nothing silently prevents the rename — cole's order.
 - **Not runtime-tested against a live Postgres/Docker** — no database
   in the sandbox. First real run is cole's NAS, as with v1/v2. Nothing
   deployed, nothing pushed.
+
+---
+
+# Conferences trap fix (Dec 13, 2026)
+
+Commit `b474309` on `cluck-business-v1`, on top of `53fa529`. Package:
+`~/workspace/your_files/cluck-conferences-fix/update-cluck-conferences-fix.sh`
+(payload = git diff 53fa529..HEAD, 3 files) + README.txt.
+
+## The problem
+
+The pinned X client's Conferences screen (X's video meetings) has no
+backend here — a repo-wide grep for "conference" returns zero hits, and
+the client bundle is per-instance (downloaded on the NAS), so the exact
+client route can't be read from local code. The screen is full-screen
+with no sidebar and no way back; cole landed on it after the v2 install
+and the client kept reopening on it in new tabs.
+
+## Route evidence
+
+- Client SPA routes fall through to the shell at the end of `route()`
+  in src/server.ts; the existing pre-shell redirects sit at ~lines
+  586–592, before `getViewer`. The conferences 302 lives there.
+- `API_PREFIX` (src/server.ts line 153:
+  `^\/(i\/api\/|i\/jfapi\/|i\/media\/|1\.1\/|2\/|v2\/|graphql\/|fleets\/|live_pipeline\/)`)
+  was re-verified programmatically: it matches neither `/i/conferences`
+  nor `/conferences`, so the redirect can't shadow an API route.
+- Home target `/home` is the codebase's own (used at server.ts lines
+  ~638 and ~776 for the same kind of bounce).
+- Covered route set, per the fallback in the brief: `/i/conferences`
+  and `/conferences`, each exact or one-or-more segments deeper. The
+  matcher requires the trailing slash for subpaths, so lookalikes
+  (`/conferencesx`, `/conferences-foo`, a profile named like one) are
+  untouched.
+
+## Files changed
+
+- `src/tidy.ts` — new exported `isConferencesPath` matcher (one
+  definition shared by the server redirect and described for the
+  injected copies); `links("/i/conferences", "/conferences")` added to
+  the `ALWAYS` hide list; `"Conferences"` added to `tidyData()`'s
+  menuItems text hides; TOPNAV_SCRIPT bounces clicks on those links to
+  `/home` (the /jobs-fix listener, same capture handler);
+  TIDY_SCRIPT's `ownScreens()` bounces the route itself via
+  `location.replace("/home")` for SPA navigation that never reaches
+  the server.
+- `src/server.ts` — imports `isConferencesPath`; one redirect line in
+  the pre-shell block: `if (isConferencesPath(p)) return
+  Response.redirect("/home", 302);` — before `getViewer`, so even a
+  signed-out stuck tab bounces.
+- `src/invites.ts` — `"conferences"` added to the RESERVED handle
+  list (it already held `"jobs"` for exactly this reason), so the bare
+  path the redirect claims can't become a profile.
+- `scripts/test-conferences.ts` — new unit tests (not shipped in the
+  update package, matching prior packages' src-only payloads).
+
+No conferencing functionality was built; nothing else changed.
+
+## Verification
+
+- `bun build src/server.ts --target=bun` passes.
+- `bun run test:unit`: **386 pass / 6 skip / 2 fail**. The 4 extra
+  passes over the 382 baseline are the new conferences tests
+  (matcher exact/subpath cases, lookalike and neighbour rejections,
+  injected scripts carry the bounce, hide CSS + reserved name). The
+  2 fails are the pre-existing `scripts/test-oauth-metadata.ts`
+  network tests, identical to baseline.
+- TIDY_SCRIPT and TOPNAV_SCRIPT were extracted from the built module
+  and transpiled with Bun.Transpiler: both parse as browser JS. No
+  HTML files were touched, so the HTML parse-check surface is the
+  package's own tolerant check (below).
+- Update script test-run in a throwaway worktree at `53fa529` (with
+  node_modules linked in so the script's local-bun check path ran,
+  not the skip path): backups taken, all 3 payload files written,
+  bundle build + inline-script parse check green ("All inline scripts
+  parse."), and afterwards every payload file compared **byte-identical
+  to HEAD** and every backup **byte-identical to 53fa529**. Worktree
+  removed.
+- Not runtime-tested against a live server/Postgres — the redirect
+  was verified by the matcher unit tests plus the routing inspection
+  above. First real run is cole's NAS. Nothing deployed, nothing
+  pushed.
+
+---
+
+# Conferences trap — the real fix (v2, Dec 13, 2026)
+
+Commit `a531f28` on `cluck-business-v1`, on top of `b474309`. Package:
+`~/workspace/your_files/cluck-conferences-fix-v2/update-cluck-conferences-fix-v2.sh`
+(payload = git diff b474309..HEAD, 1 source file) + README.txt.
+The v1 package (redirect + hide + reserved name) stays in place; it
+treated the symptom. This section records the cause.
+
+## Root cause
+
+`clientSwitches()` in src/shell.ts (lines ~196–206 at b474309), added
+by the godmode build as feature 14:
+
+```ts
+if (user && superadminNameHere(user.screen_name))
+	for (const [k, v] of Object.entries(merged))
+		if (v && typeof v === "object" && v.value === false) merged[k] = { value: true };
+```
+
+Every boolean client feature switch that was off got flipped on for
+superadmin viewers at boot. The pinned X client's switches gate
+surfaces Xitter has no backend for; the set includes the switches
+gating X's Conferences surface, so a superadmin's client booted with
+Conferences enabled and routed into it — a full-screen page with no
+navigation and no way back, which the client then kept reopening.
+
+## Evidence trail
+
+- Started immediately after the v2 (godmode) install — the flip
+  shipped in c30cc93.
+- Only after logging into @a: the flip is keyed on
+  `superadminNameHere(user.screen_name)`; no other account gets it.
+- Every device, phone included: the switches are computed server-side
+  per boot in `initialState()`, so no browser state is involved.
+- Cache clearing changed nothing (cole tried, Chrome): consistent
+  with a server-computed boot payload, not a service-worker copy.
+  The earlier "client cache purge" plan was cancelled on this
+  evidence and never built.
+- /admin unaffected: the admin console doesn't consume client feature
+  switches.
+- v1's server redirect verified live on the NAS (curl to
+  /i/conferences → 302 /home) yet useless: Conferences is reached by
+  internal client routing once its switch is on, not by a fresh
+  navigation the server can intercept.
+
+## The fix
+
+- src/shell.ts: the blanket-flip block and its comment are removed
+  entirely; the now-unused `superadminNameHere` import went with it.
+  Superadmin viewers get the same merged switches as everyone else
+  (build + ownSwitches + admin overrideSwitches + longPostSwitches).
+  No denylist was substituted — unknown takeover surfaces among
+  hundreds of client flags are exactly the risk. Per-switch enabling
+  remains available via Admin > Feature switches overrides
+  (overrideSwitches), the supported path. The comment above
+  clientSwitches records why the flip was removed, dated.
+- clientSwitches is now exported for testing.
+
+## Registry / copy check
+
+No wording change was needed: the godmode registry
+(GODMODE_POWERS in src/superadmins.ts) has no feature-switches key,
+and no portal or onboarding copy anywhere promises "all feature
+switches on" — repo-wide grep finds the promise only in the removed
+shell.ts comment and in media.ts's unrelated feature-14 comment
+(upload caps, which run through canUse(viewer, "rate_limits"), a
+separate server-side mechanism this fix does not touch). No registry
+key was removed, so no stored scopes/overrides are affected.
+
+## Verification
+
+- `bun build src/server.ts --target=bun` passes.
+- `bun run test:unit`: 390 pass / 6 skip / 2 fail — baseline was
+  386 pass; the +4 are the new scripts/test-client-switches.ts tests
+  (superadmin gets no false switch flipped; superadmin, regular and
+  signed-out viewers get identical switches; valued switches keep
+  their values; long-post switches still land). The 2 fails are the
+  pre-existing test-oauth-metadata.ts network tests, unchanged.
+- No HTML files were touched, so no inline-script extraction applied
+  to the change itself; the update script still runs the standard
+  tolerant parse check over all console pages at install time.
+- Update script test-ran in a throwaway worktree at b474309 via the
+  real local-bun check path: bundle build + parse checks green,
+  payload src/shell.ts landed byte-identical to HEAD (a531f28), and
+  the backup copy was byte-identical to b474309's src/shell.ts.
+- Not runtime-tested against a live server — first real run is
+  cole's NAS, as with every package. Nothing deployed, nothing
+  pushed.
