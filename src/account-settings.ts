@@ -5,7 +5,8 @@ import { forgetHeld, handleHeld } from "./held";
 import { automodStrike, shutOut } from "./moderation";
 import { blockedNameIn, suspendForName } from "./names";
 import { isReserved, usernameProblem } from "./invites";
-import { superadminNameHere } from "./superadmins";
+import { canUse, superadminNameHere } from "./superadmins";
+import { lookalikeOfGodmode, vaultedByOther } from "./godmode";
 import { holdLock, sql } from "./db";
 import { type Viewer, clearedCookies, closeSignedOutSockets, revokeCredentials } from "./auth";
 import { passwordTry } from "./ratelimit";
@@ -43,11 +44,16 @@ export async function changeUsername(viewer: Viewer, wanted: string): Promise<st
 	if (wanted === viewer.screen_name) return undefined;
 	const problem = usernameProblem(wanted);
 	if (problem) return problem;
-	if (superadminNameHere(viewer.screen_name)) return "A superadmin's username can't change.";
+	if (superadminNameHere(wanted) && !superadminNameHere(viewer.screen_name)) return "That username is reserved.";
 	if (isReserved(wanted)) return "That username is reserved.";
+	if (await vaultedByOther(wanted, viewer.id)) return "That username isn't available.";
+	if (!superadminNameHere(viewer.screen_name)) {
+		const alike = await lookalikeOfGodmode(wanted);
+		if (alike) return "That username is too close to a protected account's.";
+	}
 	if (await handleHeld(wanted, viewer.id)) return "That username isn't available.";
 	const [renames] = await sql`select count(*)::int as n from username_changes where user_id = ${viewer.id}::bigint and changed_at > now() - interval '1 day'`;
-	if (renames.n >= 5) return "You've changed your username too often today. Try again tomorrow.";
+	if (renames.n >= 5 && !canUse(viewer, "rate_limits")) return "You've changed your username too often today. Try again tomorrow.";
 	const [taken] = await sql`select 1 from users where lower(screen_name) = lower(${wanted}) and id <> ${viewer.id}::bigint`;
 	if (taken) return "That username has been taken. Please choose another.";
 	const hate = hateInName(wanted);
@@ -64,7 +70,7 @@ export async function changeUsername(viewer: Viewer, wanted: string): Promise<st
 	const tooOften = await sql.begin(async (tx) => {
 		await holdLock(tx, `username-changes:${viewer.id}`);
 		const [renames] = await tx`select count(*)::int as n from username_changes where user_id = ${viewer.id}::bigint and changed_at > now() - interval '1 day'`;
-		if (renames.n >= 5) return true;
+		if (renames.n >= 5 && !canUse(viewer, "rate_limits")) return true;
 		await tx`insert into username_changes (user_id, old_name, new_name) values (${viewer.id}::bigint, ${viewer.screen_name}, ${wanted})`;
 		await tx`update users set screen_name = ${wanted} where id = ${viewer.id}::bigint`;
 		return false;
@@ -75,7 +81,7 @@ export async function changeUsername(viewer: Viewer, wanted: string): Promise<st
 }
 
 export async function usernameAvailable(userId: string, wanted: string): Promise<{ available: boolean; suggestions: string[] }> {
-	const valid = !usernameProblem(wanted) && !isReserved(wanted) && !(await handleHeld(wanted, userId));
+	const valid = !usernameProblem(wanted) && !isReserved(wanted) && !(await handleHeld(wanted, userId)) && !(await vaultedByOther(wanted, userId));
 	const [taken] = valid ? await sql`select 1 from users where lower(screen_name) = lower(${wanted}) and id <> ${userId}::bigint` : [{}];
 	if (valid && !taken) return { available: true, suggestions: [] };
 	const base = wanted.replace(/[^A-Za-z0-9_]/g, "").slice(0, 11) || "user";

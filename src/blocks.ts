@@ -7,6 +7,7 @@ import { holdLock, sql } from "./db";
 import { lockedAbove } from "./reply-controls";
 import { newId } from "./ids";
 import { revealedSuspended, staffViewer } from "./staff-access";
+import { allSuperadminNames, superadminNameHere } from "./superadmins";
 
 // accounts the viewer blocked or was blocked by
 export const blockedFor = (viewerId: string) =>
@@ -19,10 +20,23 @@ const goneHere = () => {
 	const id = revealedSuspended();
 	return id ? sql`(${gone} and not (id = ${id}::bigint and status = 'suspended'))` : gone;
 };
+// godmode stealth (godmode.ts): a hidden godmode account, and an account
+// hiding from this viewer specifically, are out of view for everyone but
+// themselves and other godmode accounts. Membership is settings data, so
+// the names ride in as an array; the viewer's own name is read in SQL.
+export const stealthFor = (viewerId: string) => {
+	const names = allSuperadminNames();
+	return sql`(select u.id from users u where u.instance is null
+		and (u.hidden or (u.preferences->'godmode_hide_from' ? lower(coalesce((select screen_name from users where id = ${viewerId}::bigint), ''))))
+		and u.id <> ${viewerId}::bigint
+		and coalesce(lower((select screen_name from users where id = ${viewerId}::bigint)), '') not in ${sql.array(names.length ? names : [""])}::text[])`;
+};
+
 export const outOfView = (viewerId: string) =>
 	sql`(select id from users where ${goneHere()} or (status = 'limited' and id <> ${viewerId}::bigint
 		and id not in (select followee_id from follows where follower_id = ${viewerId}::bigint)
-		and not ${staffViewer(viewerId)}))`;
+		and not ${staffViewer(viewerId)})
+		union all ${stealthFor(viewerId)})`;
 
 export const shadowedFor = (viewerId: string) => sql`(select id from users where shadow_banned and id <> ${viewerId}::bigint)`;
 
@@ -76,6 +90,10 @@ export async function setBlock(blockerId: string, blockedId: string, on: boolean
 	}
 	const [admin] = await sql`select 1 from users b join users t on t.id = ${blockedId}::bigint where b.id = ${blockerId}::bigint and b.instance is null and t.role = 'admin' and t.instance is null`;
 	if (admin) return false;
+	// a block against a superadmin account is refused outright (the admin
+	// check above is the same shape): godmode accounts can't be blocked
+	const [target] = await sql`select screen_name from users where id = ${blockedId}::bigint and instance is null`;
+	if (target && superadminNameHere(target.screen_name)) return false;
 	await sql.begin(async (tx) => {
 		await tx`insert into blocks (blocker_id, blocked_id) values (${blockerId}::bigint, ${blockedId}::bigint) on conflict do nothing`;
 		await tx`delete from follows where (follower_id = ${blockerId}::bigint and followee_id = ${blockedId}::bigint)
@@ -100,6 +118,11 @@ export async function isBlockedEitherWay(a: string, b: string, db: typeof sql = 
 
 export async function setMute(muterId: string, mutedId: string, on: boolean) {
 	if (muterId === mutedId) return;
+	// mutes against superadmin accounts are refused, like blocks
+	if (on) {
+		const [target] = await sql`select screen_name from users where id = ${mutedId}::bigint and instance is null`;
+		if (target && superadminNameHere(target.screen_name)) return;
+	}
 	if (on) await sql`insert into mutes (muter_id, muted_id) values (${muterId}::bigint, ${mutedId}::bigint) on conflict do nothing`;
 	else await sql`delete from mutes where muter_id = ${muterId}::bigint and muted_id = ${mutedId}::bigint`;
 }

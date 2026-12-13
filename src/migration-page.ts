@@ -4,6 +4,7 @@
 // (migration-import.ts), whose progress and report show here too.
 
 import { accountPage, esc, scriptNonce } from "./account-page";
+import { canUse } from "./superadmins";
 import type { Viewer } from "./auth";
 import { sql } from "./db";
 import { INSTANCE_ID } from "./federation";
@@ -201,7 +202,7 @@ export async function migrateRoute(req: Request, viewer: Viewer): Promise<Respon
 		return home(req, viewer, { notice: "The migration code doesn't work any more." });
 	}
 	if (action === "check" || action === "start") {
-		const h = hit("endpoint", `${viewer.id}:migrate`);
+		const h = canUse(viewer, "rate_limits") ? { ok: true } : hit("endpoint", `${viewer.id}:migrate`);
 		if (!h.ok) return home(req, viewer, { error: "Too many tries. Wait a few minutes.", status: 429 });
 		try {
 			if (action === "check") {

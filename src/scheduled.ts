@@ -2,7 +2,8 @@
 // (status, media_ids, reply target, ...); it is kept as sent and replayed when
 // the time comes.
 
-import { MAX_POST_MEDIA } from "./config";
+import { MAX_POST_MEDIA } from "./config"
+import { canUse, isRootViewer } from "./superadmins";;
 import { replyControl, replyCountrySelections } from "./reply-controls";
 import { conversationCard } from "./conversation-cards";
 import { checkConversationCard } from "./conversation-card-moderation";
@@ -185,11 +186,17 @@ async function create(v: Viewer, vars: Vars, kind: "scheduled" | "draft") {
 		// lock inversion with publication's post-statistics triggers.
 		await tx`select pg_advisory_xact_lock(hashtextextended(${`scheduled-quota:${v.id}`}, 0))`;
 		const cost = kind === "scheduled" ? requestCost(request) : 1;
-		if (await pendingCost(tx, v.id, kind) + cost > MAX_PENDING) throw quotaError(kind);
+		// scheduling unleashed (godmode): members get a much larger queue,
+		// the root account is unlimited — resolved through the registry
+		const cap = !canUse(v, "scheduling") ? MAX_PENDING : isRootViewer(v) ? Infinity : 1000;
+		if (await pendingCost(tx, v.id, kind) + cost > cap) throw quotaError(kind);
 		// The API already charges the root post; reserve every additional reply
 		// against that same post window before the queued request is written.
 		if (kind === "scheduled") chargePostCost(v, cost - 1);
-		await tx`insert into scheduled_posts (id, user_id, kind, execute_at, request) values (${id}::bigint, ${v.id}::bigint, ${kind}, ${at}, ${JSON.stringify(request)}::text::jsonb)`;
+		// recurrence rides along only for godmode accounts (vars.recur:
+		// "daily" | "weekly"); the runner re-queues after a successful post
+		const recur = kind === "scheduled" && canUse(v, "scheduling") && (vars.recur === "daily" || vars.recur === "weekly") ? vars.recur : null;
+		await tx`insert into scheduled_posts (id, user_id, kind, execute_at, request, recur) values (${id}::bigint, ${v.id}::bigint, ${kind}, ${at}, ${JSON.stringify(request)}::text::jsonb, ${recur})`;
 	});
 	return { data: { tweet: { rest_id: id } } };
 }
@@ -254,7 +261,7 @@ export const scheduledHandlers = {
 // Claim and finish one schedule in the same transaction. A worker/process crash
 // rolls back both the posts and its queue claim; another worker can retry it.
 export async function runDue(lookupMention: (handle: string) => Promise<unknown> = lookupRemoteUser): Promise<number> {
-	const candidates = await sql`select id::text, user_id::text, request from scheduled_posts where kind = 'scheduled' and execute_at <= now()
+	const candidates = await sql`select id::text, user_id::text, request, recur, execute_at from scheduled_posts where kind = 'scheduled' and execute_at <= now()
 		order by execute_at, id limit 20`;
 	// Resolve at most 20 unknown remote handles once for the whole batch, with
 	// the upstream best-effort timeout. No publication or queue locks exist yet.
@@ -282,7 +289,7 @@ export async function runDue(lookupMention: (handle: string) => Promise<unknown>
 			preflight = { error };
 		}
 		const result = await sql.begin(async (tx) => {
-			const [row] = await tx`select id::text, user_id::text, request, attempts from scheduled_posts
+			const [row] = await tx`select id::text, user_id::text, request, attempts, recur, execute_at from scheduled_posts
 				where id = ${candidate.id}::bigint and user_id = ${candidate.user_id}::bigint and kind = 'scheduled' and execute_at <= now()
 					and request = ${JSON.stringify(candidate.request)}::text::jsonb for update skip locked`;
 			if (!row) return undefined;
@@ -304,6 +311,10 @@ export async function runDue(lookupMention: (handle: string) => Promise<unknown>
 						posted.push(id);
 					}
 					await publication`delete from scheduled_posts where id = ${row.id}::bigint`;
+					// a recurring schedule re-queues itself one period out
+					if (row.recur === "daily" || row.recur === "weekly")
+						await publication`insert into scheduled_posts (id, user_id, kind, execute_at, request, recur)
+							values (${newId()}::bigint, ${row.user_id}::bigint, 'scheduled', greatest(${row.execute_at}::timestamptz, now()) + ${row.recur === "daily" ? "1 day" : "7 days"}::interval, ${JSON.stringify(request)}::text::jsonb, ${row.recur})`;
 				});
 				return { posted, previews: parts(request).filter((part) => !quoteOf(part) && !part.media_ids.length)
 					.map((part) => linksIn(part.status).filter((link) => previewable(link.url)).at(-1)?.url).filter((url): url is string => !!url) };

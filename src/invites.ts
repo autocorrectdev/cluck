@@ -11,6 +11,7 @@ import { sql } from "./db";
 import { flagValue } from "./flags";
 import { newId } from "./ids";
 import { superadminNameHere } from "./superadmins";
+import { lookalikeOfGodmode, vaultedByOther } from "./godmode-guards";
 import { NAME_MAX, getSetting, settings } from "./settings";
 import { looksBlank } from "./text-clean";
 
@@ -103,6 +104,9 @@ export async function checkSignup(f: SignupForm) {
 	if (problem) throw new SignupError(problem);
 	if (isReserved(screenName)) throw new SignupError("That username is reserved.");
 	if (await handleHeld(screenName)) throw new SignupError("That username isn't available.");
+	// godmode vaults and the lookalike shield bind sign-ups too (godmode.ts)
+	if (await vaultedByOther(screenName, null)) throw new SignupError("That username isn't available.");
+	if (await lookalikeOfGodmode(screenName)) throw new SignupError("That username is too close to a protected account's.");
 	// a blocked word in the handle or name (names.ts): no account at all
 	if (blockedNameIn(screenName, name) || hateInName(screenName, name)) throw new SignupError("That username isn't allowed here.");
 	if (name.length > NAME_MAX) throw new SignupError(`Names are at most ${NAME_MAX} characters.`);

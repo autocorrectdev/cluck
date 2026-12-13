@@ -11,7 +11,8 @@
 import { clientBuilds } from "./build";
 import { isSuperadminViewer } from "./superadmin";
 import { oneLine } from "./text-clean";
-import { SUPERADMINS, isSuperadminHome, superadminNameHere, superadminOf } from "./superadmins";
+import { SUPERADMINS, allSuperadminNames, isLocalSuperadminViewer, isRootViewer, isSuperadminHome, superadminNameHere, superadminOf } from "./superadmins";
+import { godmodeActions } from "./godmode-admin";
 import { FEDERATION_ON, ID_RE, INSTANCE_ID, acceptKeyChange, isBlocked as isFederationBlocked, isPeer, liftBlock, listBlocks, listed, listedInstance, pendingKeyChange, publicKey, registryCheckedAt, registryError, registrySequence, setBlock as setFederationBlock } from "./federation";
 import { dropRemoteMedia, pullFrom, savedRemoteMedia, storesRemoteMedia } from "./federation-sync";
 import { type Viewer, closeSignedOutSockets, revokeCredentials } from "./auth";
@@ -77,6 +78,16 @@ export const AUDIT_ACTIONS = [
 	"set_post_note", "remove_post_note", "impersonate", "reveal_staff_ips", "shadow_ban", "lift_shadow_ban", "report_block", "lift_report_block", "set_post_notice", "set_post_visibility", "set_profile_label", "set_remote_checkmarks", "set_role", "set_signup_mode", "set_staff_permissions",
 	"set_status", "set_translator", "set_user_client", "set_user_counts", "sign_out", "superadmin_emergency_block", "superadmin_emergency_lift", "suspend_blocked_names",
 	"temporary_status", "unblock_oauth_app", "update_client", "upload_branding",
+	"superadmin_invite", "superadmin_invite_accepted", "superadmin_invite_declined", "superadmin_revoke", "login_gate_request", "login_gate_approve", "login_gate_deny",
+	"login_approver_set", "login_approver_clear", "godmode_badge_set", "godmode_spotlight_set", "godmode_spotlight_clear", "godmode_broadcast", "godmode_smite",
+	"godmode_session_revoke", "godmode_sessions_revoke_others", "godmode_redate", "godmode_vault_reserve", "godmode_vault_release", "godmode_vault_swap",
+	"godmode_trash_restore", "godmode_trash_delete", "godmode_stealth_on", "godmode_stealth_off", "godmode_joined_set", "godmode_default_style_set",
+	"godmode_restyle_post", "godmode_profile_style_set", "godmode_timeout", "godmode_timeout_lift", "godmode_shadowban", "godmode_shadowban_lift",
+	"godmode_mood_set", "godmode_maintenance_on", "godmode_maintenance_off", "godmode_emoji_set", "godmode_emoji_remove", "godmode_follow_all", "godmode_unfollow_all",
+	"godmode_bulk_cleanup", "godmode_feature_post", "godmode_unfeature_post", "godmode_feature_reply", "godmode_hide_from_set", "godmode_api_token_revoke",
+	"godmode_avatar_gift_set", "godmode_avatar_gift_clear", "godmode_managed_create", "godmode_managed_password", "godmode_managed_delete", "godmode_managed_open",
+	"godmode_power_scope", "godmode_power_override", "godmode_power_overrides_clear", "godmode_backup_download", "force_rename", "edit_post_text", "resurrect_user",
+	"godmode_root_edit_post", "godmode_root_delete_post", "godmode_root_pin_post",
 ];
 
 function redactDetail(role: string | null | undefined, action: string, detail: any) {
@@ -345,7 +356,8 @@ const ACTIONS: Record<string, Action> = {
 	} },
 	// `allowed`: the actions this account may run, for the panel to show only those
 	me: { role: "support", run: async (a) => ({ id: a.id, screen_name: a.screen_name, role: a.role, superadmin: !!a.superadmin,
-		superadmin_home: !a.instance && a.role === "admin" && !!superadminOf(INSTANCE_ID, a.screen_name, a.id),
+		root: isRootViewer(a), godmode: isLocalSuperadminViewer(a),
+		superadmin_home: isRootViewer(a),
 		allowed: Object.entries(ACTIONS).filter(([name, x]) => mayRun(a.role, name, x.role)).map(([name]) => name) }) },
 
 	staffPermissions: { role: "admin", run: async () => ({
@@ -415,12 +427,16 @@ const ACTIONS: Record<string, Action> = {
 
 	users: {
 		role: "support",
-		run: async (_a, b) => {
+		run: async (a, b) => {
 			const q = String(b.q ?? "").trim().replace(/^@/, "");
 			const status = ["active", "restricted", "limited", "suspended"].includes(b.status) ? b.status : null;
 			const role = ["staff", "nonstaff", "admin", "moderator", "support"].includes(String(b.role)) ? String(b.role) : null;
 			const home = homeFilter(b.home);
-			const match = sql`(${q} = '' or u.screen_name ilike ${like(q)} or u.name ilike ${like(q)})
+			// godmode accounts are unlisted (cole, Dec 13): non-superadmin
+			// staff don't see them in the directory at all, hidden or not
+			const godNames = allSuperadminNames();
+			const godClause = isLocalSuperadminViewer(a) ? sql`` : sql`and not u.hidden and lower(u.screen_name) not in ${sql.array(godNames.length ? godNames : [""])}`;
+			const match = sql`(${q} = '' or u.screen_name ilike ${like(q)} or u.name ilike ${like(q)}) ${godClause}
 					and (${status}::text is null or u.status = ${status})
 					and (${role}::text is null or case ${role}::text when 'staff' then u.role is not null when 'nonstaff' then u.role is null else u.role = ${role}::text end) ${home}`;
 			const rows = await sql`select ${userListCols} from users u where ${match}
@@ -515,8 +531,13 @@ const ACTIONS: Record<string, Action> = {
 		run: async (a, b) => {
 			const id = idOf(b.id);
 			const badge = b.badge || null;
-			if (badge !== null && !["blue", "business", "government", "government_individual", "owned"].includes(badge)) throw new AdminError("Unknown badge.");
-			await guard(a, id, true);
+			// superadmin actors may grant any badge type to anyone; the
+			// Owner (angel) type additionally needs a superadmin target —
+			// the guard already keeps non-superadmin actors off them
+			const allTypes = ["blue", "business", "government", "government_individual", "owned", "owner"];
+			if (badge !== null && !(isLocalSuperadminViewer(a) ? allTypes : allTypes.slice(0, 5)).includes(badge)) throw new AdminError("Unknown badge.");
+			const target = await guard(a, id, true);
+			if (badge === "owner" && !superadminNameHere(target.screen_name)) throw new AdminError("The Owner badge is for superadmin accounts.");
 			// verified_at: "Verified since" on the About page; a new badge type starts it again
 			await sql`update users set verified_at = case when ${badge}::text is null then null when verified_type is distinct from ${badge}::text then now() else verified_at end,
 				verified_type = ${badge}, shop_verified_until = null where id = ${id}::bigint`;
@@ -602,7 +623,10 @@ const ACTIONS: Record<string, Action> = {
 			const id = idOf(b.id);
 			const role = b.role || null;
 			if (role !== null && !(role in RANK)) throw new AdminError("Unknown role.");
-			if (id === a.id && role !== "admin") {
+			// a superadmin account's standing comes from the superadmin
+			// list, not its role, so the last-admin guard doesn't block
+			// its self-edits (feature 6)
+			if (id === a.id && role !== "admin" && !isLocalSuperadminViewer(a)) {
 				const [{ n }] = await sql`select count(*)::int as n from users where role = 'admin' and instance is null`;
 				if (n <= 1) throw new AdminError("You are the last admin.");
 			}
@@ -610,7 +634,7 @@ const ACTIONS: Record<string, Action> = {
 			await guard(a, id, true);
 			await sql.begin(async (tx) => {
 				await holdLock(tx, "local-admins");
-				if (id === a.id && role !== "admin") {
+				if (id === a.id && role !== "admin" && !isLocalSuperadminViewer(a)) {
 					const [{ n }] = await tx`select count(*)::int as n from users where role = 'admin' and instance is null`;
 					if (n <= 1) throw new AdminError("You are the last admin.");
 				}
@@ -1161,6 +1185,7 @@ Object.assign(ACTIONS, switchActions);
 Object.assign(ACTIONS, moneyActions);
 Object.assign(ACTIONS, adActions);
 Object.assign(ACTIONS, impersonateActions);
+Object.assign(ACTIONS, godmodeActions);
 
 // every permission names real actions, and its default is the role written on them
 for (const [key, p] of Object.entries(PERMISSIONS))
@@ -1168,14 +1193,14 @@ for (const [key, p] of Object.entries(PERMISSIONS))
 		if (ACTIONS[name]?.role !== p.role) throw new Error(`Staff permission ${key}: ${name} ${ACTIONS[name] ? `needs ${ACTIONS[name].role}, not ${p.role}` : "is no action"}.`);
 
 const READS = new Set(
-	"ads federation platforms mail cards topics me staffPermissions stats users user orgs affiliates posts reports invites settings audit badges labels staffNotes staffMessages appeals handleHistory userSessions blockedNameAccounts articles media mediaAccount operations heldIdentities updateStatus health security backups archiveImports client checkClient errors inviteTree featureSwitches hashflags oauthApps stickers automodScan money supportTickets handleListings cluckUpdateStatus orgHashflags".split(
+	"ads federation platforms mail cards topics me staffPermissions stats users user orgs affiliates posts reports invites settings audit badges labels staffNotes staffMessages appeals handleHistory userSessions blockedNameAccounts articles media mediaAccount operations heldIdentities updateStatus health security backups archiveImports client checkClient errors inviteTree featureSwitches hashflags oauthApps stickers automodScan money supportTickets handleListings cluckUpdateStatus orgHashflags superadmins loginApprovals userGodmodeState".split(
 		" ",
 	),
 );
 
 export async function adminApi(req: Request, action: string, viewer: Viewer | undefined): Promise<Response> {
 	const fail = (message: string, status: number) => Response.json({ error: message }, { status });
-	if (!viewer?.role) return fail("Staff only.", 403);
+	if (!viewer?.role && !isLocalSuperadminViewer(viewer)) return fail("Staff only.", 403);
 	if (req.method !== "POST") return fail("Use POST.", 405);
 	if (req.headers.get("x-csrf-token") !== viewer.csrf) return fail("Missing csrf token.", 403);
 	const blocked = await staffGate(req, viewer);
@@ -1191,7 +1216,8 @@ export async function adminApi(req: Request, action: string, viewer: Viewer | un
 	}
 	const a = Object.hasOwn(ACTIONS, action) ? ACTIONS[action] : undefined;
 	if (!a) return fail("Unknown action.", 404);
-	if (!mayRun(viewer.role, action, a.role)) return fail(permissionOf(action) ? "An admin hasn't given your role permission to do that." : `Needs the ${a.role} role.`, 403);
+	// superadmin actors answer to the godmode registry, not staff tiers
+	if (!isLocalSuperadminViewer(viewer) && !mayRun(viewer.role, action, a.role)) return fail(permissionOf(action) ? "An admin hasn't given your role permission to do that." : `Needs the ${a.role} role.`, 403);
 	const body = await req.json().catch(() => ({}));
 	try {
 		const result = await a.run(viewer, body ?? {}, req);

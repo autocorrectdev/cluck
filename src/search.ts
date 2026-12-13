@@ -18,6 +18,7 @@ import { sql } from "./db";
 import { settings } from "./settings";
 import { isId } from "./ids";
 import { localName } from "./users";
+import { allSuperadminNames } from "./superadmins";
 import { staffViewer } from "./staff-access";
 import { circleSeen } from "./circles";
 
@@ -149,6 +150,7 @@ export async function searchUsers(viewerId: string, query: string, limit: number
 	const each = words.map((w) => sql`(u.screen_name ilike ${like(w)} or u.name ilike ${like(w)} or u.bio ilike ${like(w)})`);
 	const cond = each.reduce((acc, c) => sql`${acc} and ${c}`);
 	const first = words[0];
+	const godNames = allSuperadminNames().map((n) => n.toLowerCase());
 	const rows = await sql`select u.id from users u where ${cond}
 			and u.status <> 'suspended' and u.id not in ${outOfView(viewerId)} and u.id not in ${blockedFor(viewerId)}
 			${namesOtherInstance(query) ? sql`` : sql`and u.id not in ${federatedHiddenFor(viewerId)}`}

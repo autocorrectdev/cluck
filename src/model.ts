@@ -17,6 +17,7 @@ import { placeById } from "./places";
 import { shownSource } from "./platforms";
 import { hidesChecks, hidesParody, requestLanguage } from "./staff-access";
 import { feature, settings } from "./settings";
+import { superadminNameHere } from "./superadmins";
 import { SHORT_POST, previewOf, weightedLength } from "./textlen";
 import { badgeUrl } from "./users";
 import { loadBuild } from "./build";
@@ -92,7 +93,9 @@ function verificationInfo(u: User) {
 				? [`This account is verified because it is a government or multilateral organization account on ${instance}. `]
 				: type === "government_individual"
 					? [`This account is verified because it belongs to a government or multilateral organization official on ${instance}. `]
-				: [`This is a Blue badge account on ${instance}. `];
+				: type === "owner"
+					? [`This is a ${settings().superadmins.badge.label || "Godmode"} account on ${instance}. `]
+					: [`This is a Blue badge account on ${instance}. `];
 	parts.push({ text: "Learn more", url: `${PUBLIC_ORIGIN}/rules` });
 	let text = "";
 	const entities = [];
@@ -134,8 +137,18 @@ type Badge = { url: string; description: string; org?: string };
 // badge, its custom badges, its pride flag, and a globe for an account from
 // another instance. X has one slot for it, which gets
 // the first; the page script (badges.ts) draws the others after that one.
+// godmode's marks: the angel badge rides the badge list, and the holder's
+// arrangement (profile-style.ts badges_angel / badges_check / badges_order)
+// decides whether each shows. The check half is applied where the verified
+// flags are serialized (userResult / legacyUser below).
+export const isGodmodeUser = (u: User) => !u.instance && superadminNameHere(u.screen_name);
+export const angelShown = (u: User) => isGodmodeUser(u) && (u.profile_style as any)?.badges_angel !== false;
+export const checkShown = (u: User) => !isGodmodeUser(u) || (u.profile_style as any)?.badges_check !== false;
+
 export function badgeList(u: User): Badge[] {
 	const out: Badge[] = [];
+	const angel: Badge = { url: `${PUBLIC_ORIGIN}/public/godmode-badge`, description: settings().superadmins.badge.label || "Godmode" };
+	if (angelShown(u) && (u.profile_style as any)?.badges_order === "angel-first") out.push(angel);
 	for (const o of [u.org, ...(u.more_orgs ?? [])]) if (o) out.push({ url: absolute(o.avatar_url) ?? DEFAULT_AVATAR, description: o.name, org: o.screen_name });
 	for (const b of u.badges ?? []) out.push({ url: badgeUrl(b.id), description: b.name });
 	for (const b of u.remote_badges ?? []) out.push({ url: b.url, description: b.name });
@@ -143,6 +156,7 @@ export function badgeList(u: User): Badge[] {
 	// an account from another instance, last so its own badges keep their place
 	// the address names the instance, for the card the page script opens on a click (badges.ts)
 	if (u.instance) out.push({ url: `${PUBLIC_ORIGIN}/public/globe.svg?from=${encodeURIComponent(u.instance)}`, description: `From ${u.instance}` });
+	if (angelShown(u) && (u.profile_style as any)?.badges_order !== "angel-first") out.push(angel);
 	return out;
 }
 
@@ -273,11 +287,11 @@ export function userResult(u: User) {
 		avatar: { image_url: avatarSrc(u.avatar_url) ?? DEFAULT_AVATAR },
 		...bioLanguage(u),
 		...(u.banner_url ? { banner: { image_url: absolute(u.banner_url) } } : {}),
-		core: { created_at: apiDate(u.created_at), name: u.name, screen_name: u.screen_name },
+		core: { created_at: apiDate(u.joined_display ? new Date(u.joined_display) : u.created_at), name: u.name, screen_name: u.screen_name },
 		follow_request_sent: !!u.stats?.requestedByViewer,
 		has_graduated_access: true,
 		id: globalId("User", u.id),
-		is_blue_verified: isVerified(u),
+		is_blue_verified: isVerified(u) && checkShown(u),
 		location: { location: u.location },
 		media_permissions: { can_media_tag: u.stats?.mediaTaggable ?? true },
 		notifications_settings: { notifications_enabled: !!u.stats?.notifying },
@@ -357,7 +371,7 @@ export function legacyUser(u: User) {
 		statuses_count: u.stats?.posts ?? 0,
 		url: u.website ?? "",
 		pinned_tweet_ids_str: u.pinned_post_id ? [u.pinned_post_id] : [],
-		is_blue_verified: isVerified(u),
+		is_blue_verified: isVerified(u) && checkShown(u),
 		...(shownVerifiedType(u) === "business" ? { verified_type: "Business" } : {}),
 		...(shownVerifiedType(u) === "government" || shownVerifiedType(u) === "government_individual" ? { verified_type: "Government" } : {}),
 		super_follow_eligible: false,
@@ -382,7 +396,7 @@ export function legacyUser(u: User) {
 		live_following: false,
 		muting: u.stats?.muting ?? false,
 		has_graduated_access: true,
-		created_at: u.created_at.toISOString(),
+		created_at: (u.joined_display ? new Date(u.joined_display) : u.created_at).toISOString(),
 		// "None": the slot is affiliates_highlighted_label (badgeLabel); extras a
 		// bot hid go through badges.ts. this field's label isn't shown
 		parody_commentary_fan_label: "None",
@@ -437,6 +451,13 @@ export type PostRow = {
 	staleEditOf?: string;
 	// the poll card this post carries, as pollCard builds it
 	poll?: Record<string, unknown>;
+	// a godmode post's style object (post-style.ts) and its featured state
+	style?: Record<string, unknown> | null;
+	bless_count?: number;
+	blessed?: boolean;
+	featured_by?: string | null;
+	featured_at?: Date | null;
+	featured_reply_id?: string | null;
 	conversationCard?: ConversationCard | null;
 	conversationCardPostId?: string | null;
 	conversationCreative?: MediaRow;
@@ -600,6 +621,10 @@ function plainTweet(p: PostRow, withTypename: boolean): Record<string, unknown> 
 		grok_analysis_button: feature("grok"),
 		grok_annotations: {},
 		grok_translated_post_with_availability: { is_available: false },
+		xitter_style: p.style ?? null,
+		xitter_featured: p.featured_by ? { by: p.featured_by, at: p.featured_at } : null,
+		xitter_featured_reply: p.featured_reply_id ?? null,
+		xitter_bless: { count: p.bless_count ?? 0, mine: !!p.blessed },
 		legacy: {
 			bookmark_count: p.bookmark_count,
 			bookmarked: p.bookmarked,

@@ -1,0 +1,588 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Godmode · {{instance}}</title>
+<link rel="icon" type="image/png" href="/public/favicon.png">
+<style>
+	:root { --bg: #000; --panel: #16181c; --line: #2f3336; --text: #e7e9ea; --dim: #71767b; --blue: #1d9bf0; --red: #f4212e; --green: #00ba7c; --gold: #e2b719; }
+	* { box-sizing: border-box; }
+	body { margin: 0; background: var(--bg); color: var(--text); font: 15px system-ui, -apple-system, "Segoe UI", sans-serif; }
+	a { color: var(--blue); text-decoration: none; }
+	.app { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
+	nav { border-right: 1px solid var(--line); padding: 16px 12px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+	nav .logo { font-size: 20px; font-weight: 800; padding: 4px 12px 16px; }
+	nav button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 7px 12px; border: 0; border-radius: 999px; background: none; color: var(--text); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+	nav button:hover { background: var(--panel); }
+	nav button.on { font-weight: 700; }
+	nav .ghead { margin: 14px 12px 4px; color: var(--dim); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; }
+	nav .who { margin-top: 24px; padding: 0 12px; color: var(--dim); font-size: 13px; }
+	main { padding: 20px 24px 64px; width: 100%; max-width: 1200px; min-width: 0; margin: 0 auto; }
+	h1 { margin: 0 0 16px; font-size: 22px; }
+	h2 { margin: 24px 0 10px; font-size: 17px; }
+	.dim { color: var(--dim); }
+	.small { font-size: 13px; }
+	.bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
+	.btn { padding: 8px 16px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
+	.btn.primary { background: var(--gold); border-color: var(--gold); color: #000; }
+	.btn.danger { color: var(--red); border-color: var(--red); }
+	.btn:disabled { opacity: .5; cursor: default; }
+	input, select, textarea { padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; }
+	textarea { width: 100%; min-height: 70px; }
+	.field { display: grid; gap: 4px; margin-bottom: 12px; }
+	.field label { color: var(--dim); font-size: 13px; }
+	.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+	.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: grid; gap: 2px; }
+	.card .v { font-size: 22px; font-weight: 800; }
+	.box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+	.table { width: 100%; border-collapse: collapse; }
+	.table th { text-align: left; color: var(--dim); font-weight: 400; font-size: 13px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+	.table td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: middle; overflow-wrap: anywhere; }
+	.pill { display: inline-block; padding: 1px 9px; border-radius: 999px; border: 1px solid var(--line); font-size: 12px; }
+	.pill.gold { color: var(--gold); border-color: var(--gold); }
+	#toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 18px; display: none; z-index: 9; }
+	.err { color: var(--red); }
+	.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+	.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+	@media (max-width: 760px) { .app { grid-template-columns: 64px minmax(0, 1fr); } nav button span, nav .who, nav .logo span { display: none; } .grid2 { grid-template-columns: 1fr; } }
+	/* post style preview: the same treatments the injected client script applies */
+	.xg-post { border: 2px solid transparent; border-radius: 16px; padding: 12px 14px; background: var(--panel); }
+	.xg-frame-gold { border-color: #e2b719; box-shadow: 0 0 12px rgba(226,183,25,.35); }
+	.xg-frame-rainbow { border-image: linear-gradient(90deg,#f4212e,#ffad1f,#ffd400,#00ba7c,#1d9bf0,#7856ff) 1; border-radius: 0; }
+	.xg-frame-neon { border-color: #00e5ff; box-shadow: 0 0 6px #00e5ff, 0 0 18px #00e5ff; }
+	.xg-frame-frosted { background: rgba(255,255,255,.08); backdrop-filter: blur(6px); border-color: rgba(255,255,255,.35); }
+	.xg-bg-gold { background: rgba(226,183,25,.08); }
+	.xg-bg-dark { background: linear-gradient(180deg,#1a1c20,#000); }
+	.xg-text-shimmer { background: linear-gradient(90deg,#f6c453,#fff3b0,#f6c453); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: xg-shimmer 3s linear infinite; }
+	.xg-text-serif { font-family: Georgia, 'Times New Roman', serif; }
+	.xg-text-mono { font-family: ui-monospace, Menlo, monospace; }
+	@keyframes xg-shimmer { to { background-position: -200% 0; } }
+	.xg-sig { margin-top: 8px; color: var(--gold); font-size: 13px; border-top: 1px dashed var(--line); padding-top: 6px; }
+	/* profile preview */
+	.pv { border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--panel); }
+	.pv .banner { height: 110px; background: #333; background-size: cover; background-position: center; position: relative; }
+	.pv .banner.shine::after { content: ""; position: absolute; inset: 0; background: linear-gradient(115deg, transparent 30%, rgba(255,255,255,.45) 50%, transparent 70%); background-size: 250% 100%; animation: xg-shine 3.2s ease-in-out infinite; }
+	@keyframes xg-shine { 0% { background-position: 120% 0; } 100% { background-position: -120% 0; } }
+	.pv .head { padding: 0 16px 14px; }
+	.pv .avatar { width: 72px; height: 72px; border-radius: 50%; margin-top: -36px; border: 3px solid var(--gold); object-fit: cover; background: #222; }
+	.pv .avatar.pulse { animation: xg-pulse 2.4s ease-in-out infinite; }
+	@keyframes xg-pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(226,183,25,.5); } 50% { box-shadow: 0 0 0 10px rgba(226,183,25,0); } }
+	.pv .avatar.squircle { border-radius: 32%; }
+	.pv .avatar.rounded { border-radius: 18%; }
+	.pv .avatar.rectangle { border-radius: 0; }
+	.pv .avatar.hexagon { clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%); border: 0; }
+	.pv .avatar.diamond { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); border: 0; }
+	.pv .pname { font-size: 20px; font-weight: 800; }
+	.pv .pname.grad { background: linear-gradient(90deg, var(--gf, #f6c453), var(--gt, #fff3b0)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+	.pv .pname.serif { font-family: Georgia, serif; }
+	.pv .pname.mono { font-family: ui-monospace, Menlo, monospace; }
+	.pv .pname.condensed { font-family: 'Arial Narrow', system-ui; letter-spacing: -.5px; text-transform: uppercase; }
+	.pv .marquee { overflow: hidden; white-space: nowrap; color: var(--gold); font-size: 13px; }
+	.pv .marquee span { display: inline-block; padding-left: 100%; animation: xg-marq 12s linear infinite; }
+	@keyframes xg-marq { to { transform: translateX(-100%); } }
+	.shp-circle { clip-path: circle(50% at 50% 50%); }
+	.shp-squircle { clip-path: polygon(50% 0%, 82% 4%, 96% 18%, 100% 50%, 96% 82%, 82% 96%, 50% 100%, 18% 96%, 4% 82%, 0% 50%, 4% 18%, 18% 4%); }
+	.shp-rounded { clip-path: polygon(18% 0%, 82% 0%, 100% 18%, 100% 82%, 82% 100%, 18% 100%, 0% 82%, 0% 18%); }
+	.shp-rectangle { clip-path: inset(0); }
+	.shp-pill { clip-path: ellipse(50% 36% at 50% 50%); }
+	.shp-arch { clip-path: polygon(0% 100%, 0% 42%, 12% 18%, 32% 4%, 50% 0%, 68% 4%, 88% 18%, 100% 42%, 100% 100%); }
+	.shp-teardrop { clip-path: polygon(50% 0%, 72% 28%, 92% 52%, 90% 74%, 68% 95%, 50% 100%, 32% 95%, 10% 74%, 8% 52%, 28% 28%); }
+	.shp-triangle { clip-path: polygon(50% 2%, 98% 98%, 2% 98%); }
+	.shp-diamond { clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%); }
+	.shp-parallelogram { clip-path: polygon(22% 0%, 100% 0%, 78% 100%, 0% 100%); }
+	.shp-pentagon { clip-path: polygon(50% 0%, 100% 38%, 81% 100%, 19% 100%, 0% 38%); }
+	.shp-hexagon { clip-path: polygon(25% 0%, 75% 0%, 100% 50%, 75% 100%, 25% 100%, 0% 50%); }
+	.shp-octagon { clip-path: polygon(30% 0%, 70% 0%, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0% 70%, 0% 30%); }
+	.shp-shield { clip-path: polygon(50% 0%, 100% 12%, 100% 55%, 50% 100%, 0% 55%, 0% 12%); }
+	.shp-star { clip-path: polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%); }
+	.shp-starburst { clip-path: polygon(50% 0%, 60% 11%, 75% 7%, 78% 22%, 93% 25%, 89% 40%, 100% 50%, 89% 60%, 93% 75%, 78% 78%, 75% 93%, 60% 89%, 50% 100%, 40% 89%, 25% 93%, 22% 78%, 7% 75%, 11% 60%, 0% 50%, 11% 40%, 7% 25%, 22% 22%, 25% 7%, 40% 11%); }
+	.shp-heart { clip-path: polygon(50% 100%, 88% 72%, 100% 45%, 92% 18%, 72% 4%, 50% 18%, 28% 4%, 8% 18%, 0% 45%, 12% 72%); }
+	.shp-flower { clip-path: polygon(50% 0%, 66% 12%, 85% 15%, 88% 34%, 100% 50%, 88% 66%, 85% 85%, 66% 88%, 50% 100%, 34% 88%, 15% 85%, 12% 66%, 0% 50%, 12% 34%, 15% 15%, 34% 12%); }
+	.shp-crescent { clip-path: polygon(72% 0%, 100% 8%, 84% 26%, 80% 50%, 84% 74%, 100% 92%, 72% 100%, 38% 90%, 14% 66%, 10% 50%, 14% 34%, 38% 10%); }
+	.avstage { position: relative; width: 132px; height: 132px; margin: 26px auto 8px; }
+	.avstage img.face { width: 132px; height: 132px; object-fit: cover; display: block; }
+	.avstage .ov { position: absolute; pointer-events: none; color: var(--gold); }
+	.avstage .ov.halo { left: 50%; top: -24px; transform: translateX(-50%); width: 74px; animation: xg-bob 3s ease-in-out infinite; }
+	.avstage .ov.crown { left: 50%; top: -20px; transform: translateX(-50%) rotate(-8deg); width: 52px; }
+	.avstage .ov.wings { left: 50%; top: 6px; transform: translateX(-50%); width: 196px; z-index: -1; opacity: .9; }
+	@keyframes xg-bob { 0%,100% { margin-top: 0; } 50% { margin-top: -5px; } }
+	.avstage.spin img.face { animation: xg-spin 30s linear infinite; }
+	@keyframes xg-spin { to { transform: rotate(360deg); } }
+	.avstage.hoverpop img.face { transition: transform .18s ease-out; }
+	.avstage.hoverpop:hover img.face { transform: scale(1.1); }
+	.ring-solid img.face { filter: drop-shadow(0 0 2px var(--rc, #e2b719)) drop-shadow(0 0 2px var(--rc, #e2b719)); }
+	.ring-double img.face { filter: drop-shadow(0 0 2px var(--rc, #e2b719)) drop-shadow(0 0 7px var(--rc, #e2b719)); }
+	.ring-gradient img.face { filter: drop-shadow(0 0 3px var(--rc, #e2b719)) hue-rotate(0deg); animation: xg-hue 6s linear infinite; }
+	@keyframes xg-hue { to { filter: drop-shadow(0 0 3px var(--rc, #e2b719)) hue-rotate(360deg); } }
+	.ring-dashed { outline: 2px dashed var(--rc, #e2b719); outline-offset: 4px; }
+	@media (prefers-reduced-motion: reduce) { .xg-text-shimmer, .pv .banner.shine::after, .pv .avatar.pulse, .pv .marquee span, .avstage .ov.halo, .avstage.spin img.face, .ring-gradient img.face { animation: none !important; } }
+	/* godmode luxe pass: deep charcoal, gold gradients, glass cards */
+	:root { --bg: #0a0a0c; --panel: rgba(24,25,30,.82); --line: #33302a; --gold2: #f6c453; }
+	body { background: radial-gradient(1100px 500px at 70% -10%, rgba(226,183,25,.07), transparent 60%), var(--bg); }
+	nav { background: rgba(12,12,14,.9); backdrop-filter: blur(8px); border-right: 1px solid transparent; border-image: linear-gradient(180deg, rgba(226,183,25,.55), rgba(226,183,25,.05) 55%, transparent) 1; }
+	nav .logo { font-size: 21px; background: linear-gradient(90deg, #f6c453, #fff3b0, #e2b719); -webkit-background-clip: text; background-clip: text; color: transparent; display: flex; align-items: center; gap: 8px; }
+	.logo-badge { width: 24px; height: 24px; }
+	nav button { position: relative; transition: background .18s ease, transform .18s ease; }
+	nav button.on { background: linear-gradient(90deg, rgba(226,183,25,.16), rgba(226,183,25,.03)); font-weight: 700; }
+	nav button.on::before { content: ""; position: absolute; left: 0; top: 18%; height: 64%; width: 3px; border-radius: 3px; background: linear-gradient(180deg, #f6c453, #e2b719); box-shadow: 0 0 8px rgba(226,183,25,.8); }
+	main { animation: gm-in .22s ease both; }
+	@keyframes gm-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+	h1 { font-size: 26px; letter-spacing: -.3px; }
+	h2 { display: flex; align-items: center; gap: 8px; }
+	.card, .box { background: var(--panel); backdrop-filter: blur(6px); border: 1px solid transparent; background-clip: padding-box; box-shadow: 0 1px 0 rgba(246,196,83,.14) inset, 0 10px 28px rgba(0,0,0,.42); border-radius: 14px; transition: transform .18s ease, box-shadow .18s ease; }
+	.card:hover, .box:hover { transform: translateY(-2px); box-shadow: 0 1px 0 rgba(246,196,83,.22) inset, 0 16px 34px rgba(0,0,0,.5), 0 0 0 1px rgba(226,183,25,.25); }
+	.card .v { background: linear-gradient(90deg, #f6c453, #fff3b0); -webkit-background-clip: text; background-clip: text; color: transparent; }
+	.btn { transition: all .15s ease; }
+	.btn.primary { background: linear-gradient(90deg, #f6c453, #e2b719); border: 0; color: #171300; box-shadow: 0 4px 14px rgba(226,183,25,.35); }
+	.btn.primary:hover { box-shadow: 0 6px 20px rgba(226,183,25,.55); }
+	.hero { display: flex; gap: 18px; align-items: center; padding: 20px; margin-bottom: 16px; border-radius: 16px; background: linear-gradient(120deg, rgba(226,183,25,.13), rgba(24,25,30,.9) 55%); box-shadow: 0 0 0 1px rgba(226,183,25,.35), 0 18px 40px rgba(0,0,0,.5); }
+	.hero-av { width: 84px; height: 84px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 3px var(--gold), 0 0 22px rgba(226,183,25,.55); }
+	.hero-name { font-size: 22px; font-weight: 800; display: flex; align-items: center; gap: 8px; }
+	.hero-badge { width: 22px; height: 22px; }
+	.powers { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+	.pill.off { opacity: .38; }
+	/* gold switches for the permissions tab */
+	.switch { position: relative; width: 46px; height: 26px; flex: none; cursor: pointer; }
+	.switch input { opacity: 0; width: 0; height: 0; }
+	.switch .tr { position: absolute; inset: 0; border-radius: 999px; background: #2c2c31; border: 1px solid var(--line); transition: all .2s ease; }
+	.switch .tr::after { content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: #8a8f98; transition: all .2s ease; }
+	.switch input:checked + .tr { background: linear-gradient(90deg, #f6c453, #e2b719); border-color: transparent; box-shadow: 0 0 12px rgba(226,183,25,.5); }
+	.switch input:checked + .tr::after { left: 22px; background: #171300; }
+	.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+	.seg button { padding: 6px 12px; background: none; border: 0; color: var(--dim); font: inherit; font-size: 13px; cursor: pointer; }
+	.seg button.on { background: linear-gradient(90deg, #f6c453, #e2b719); color: #171300; font-weight: 700; }
+	.mono { font-family: ui-monospace, Menlo, monospace; }
+	@media (prefers-reduced-motion: reduce) { main { animation: none; } .card:hover, .box:hover { transform: none; } * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="app">
+	<nav id="nav">
+		<div class="logo"><img src="/public/godmode-badge" alt="" class="logo-badge">Cluck <span>Godmode</span></div>
+		<div class="ghead">Godmode portal</div>
+		<button data-tab="overview" class="on"><span>Overview</span></button>
+		<button data-tab="members"><span>Superadmins</span></button>
+		<button data-tab="approvals"><span>Login approvals</span></button>
+		<button data-tab="mine"><span>My godmode</span></button>
+		<button data-tab="posts"><span>Post style</span></button>
+		<button data-tab="profile"><span>Profile style</span></button>
+		<button data-tab="vault"><span>Handle vault</span></button>
+		<button data-tab="xray"><span>X-ray</span></button>
+		<button data-tab="danger"><span>Danger</span></button>
+		<button data-tab="pulse"><span>Instance Pulse</span></button>
+		<button data-tab="people"><span>People</span></button>
+		<button data-tab="emoji"><span>My emoji</span></button>
+		<button data-tab="featured"><span>Featured</span></button>
+		<button data-tab="instance" data-root="1"><span>Instance</span></button>
+		<button data-tab="managed" data-root="1"><span>Managed accounts</span></button>
+		<button data-tab="perms" data-root="1"><span>Permissions</span></button>
+		<button data-tab="perks" data-root="1"><span>Perks</span></button>
+		<div class="who" id="who"></div>
+	</nav>
+	<main id="main"><p class="dim">Loading…</p></main>
+</div>
+<div id="toast"></div>
+<script>
+const csrf = (document.cookie.match(/(?:^|; )ct0=([^;]+)/) || [])[1] || "";
+const $ = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => [...(r || document).querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const when = (d) => d ? new Date(d).toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) : "—";
+async function api(action, body) {
+	const r = await fetch("/godmode/api/" + action, { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf }, body: JSON.stringify(body || {}) });
+	const out = await r.json().catch(() => ({}));
+	if (!r.ok) throw new Error(out.error || "Something went wrong.");
+	return out;
+}
+function toast(msg, bad) { const t = $("#toast"); t.textContent = msg; t.style.display = "block"; t.style.color = bad ? "var(--red)" : "var(--text)"; clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = "none"), 3200); }
+async function act(fn, ok) { try { const out = await fn(); if (ok) toast(ok); return out; } catch (e) { toast(e.message, true); throw e; } }
+function statCard(label, value, sub) { return '<div class="card"><span class="dim small">' + esc(label) + '</span><span class="v">' + esc(value) + "</span>" + (sub || "") + "</div>"; }
+let ME = null;
+const FRAMES = ["none", "gold", "rainbow", "neon", "frosted"], BGS = ["none", "gold", "dark", "accent"], TEXTS = ["normal", "shimmer", "serif", "mono"], ENTRANCES = ["none", "fade", "slide", "rise"];
+const SHAPE_LIST = ["circle", "squircle", "rounded", "rectangle", "pill", "arch", "teardrop", "triangle", "diamond", "parallelogram", "pentagon", "hexagon", "octagon", "shield", "star", "starburst", "heart", "flower", "crescent"];
+const OV_SVG = {
+	halo: '<svg class="ov halo" viewBox="0 0 24 24"><ellipse cx="12" cy="8" rx="9" ry="3.4" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>',
+	crown: '<svg class="ov crown" viewBox="0 0 24 24"><path fill="currentColor" d="M3 19 1.8 7.5 8 11.5 12 4.8 16 11.5 22.2 7.5 21 19Z"/><rect x="3" y="20" width="18" height="1.8" fill="currentColor"/></svg>',
+	wings: '<svg class="ov wings" viewBox="0 0 48 24"><path fill="currentColor" d="M23 12C18 4 8 1 1 4c1 3 3 5 6 6-2 1-4 1-6 0 2 4 6 7 11 8-2 1-4 1-6 1 5 3 12 2 17-2Zm2 0c5-8 15-11 22-8-1 3-3 5-6 6 2 1 4 1 6 0-2 4-6 7-11 8 2 1 4 1 6 1-5 3-12 2-17-2Z"/></svg>',
+};
+const BADGES = ["", "blue", "business", "government", "government_individual", "owned", "owner"];
+const BADGE_LABEL = { "": "No badge", blue: "Blue", business: "Gold (organisation)", government: "Government", government_individual: "Government official", owned: "Gold (cluck account)", owner: "Owner (angel)" };
+
+function styleForm(prefix, style) {
+	const sel = (name, opts, val) => '<select id="' + prefix + "-" + name + '">' + opts.map((o) => '<option value="' + o + '"' + (o === val ? " selected" : "") + ">" + o + "</option>").join("") + "</select>";
+	return '<div class="grid2">' +
+		'<div class="field"><label>Frame</label>' + sel("frame", FRAMES, style.frame) + "</div>" +
+		'<div class="field"><label>Card background</label>' + sel("bg", BGS, style.bg) + "</div>" +
+		'<div class="field"><label>Text treatment</label>' + sel("text", TEXTS, style.text) + "</div>" +
+		'<div class="field"><label>Entrance</label>' + sel("entrance", ENTRANCES, style.entrance) + "</div>" +
+		'<div class="field"><label>Accent colour (for the accent background)</label><input type="color" id="' + prefix + '-accent" value="' + esc(style.accent || "#e2b719") + '"></div>' +
+		'<div class="field"><label>Signature line</label><input id="' + prefix + '-signature" value="' + esc(style.signature || "") + '" placeholder="A short line under your posts"></div>' +
+		"</div>";
+}
+function readStyle(prefix) {
+	return { frame: $("#" + prefix + "-frame").value, bg: $("#" + prefix + "-bg").value, text: $("#" + prefix + "-text").value, entrance: $("#" + prefix + "-entrance").value, accent: $("#" + prefix + "-accent").value, signature: $("#" + prefix + "-signature").value };
+}
+function previewPost(style, name, handle, text) {
+	const cls = ["xg-post", style.frame !== "none" ? "xg-frame-" + style.frame : "", style.bg === "gold" ? "xg-bg-gold" : style.bg === "dark" ? "xg-bg-dark" : ""].join(" ");
+	const styleAttr = style.bg === "accent" ? ' style="background:' + esc(style.accent) + '22"' : "";
+	const textCls = style.text === "shimmer" ? "xg-text-shimmer" : style.text === "serif" ? "xg-text-serif" : style.text === "mono" ? "xg-text-mono" : "";
+	return '<div class="' + cls + '"' + styleAttr + '><div><b>' + esc(name) + '</b> <span class="dim">@' + esc(handle) + '</span></div><p class="' + textCls + '" style="margin:6px 0 0">' + esc(text) + "</p>" + (style.signature ? '<div class="xg-sig">' + esc(style.signature) + "</div>" : "") + "</div>";
+}
+
+const views = {
+	async overview(main) {
+		const d = await api("overview");
+		ME = d;
+		$("#who").textContent = "@" + d.name + (d.root ? " · root" : " · granted");
+		main.innerHTML = "<h1>Overview</h1>" +
+			'<div class="hero"><img class="hero-av" src="' + esc(d.avatar_url || "/public/favicon.png") + '" alt=""><div><div class="hero-name">' + esc(d.display_name) + ' <img class="hero-badge" src="/public/godmode-badge" alt=""> <span class="pill gold">' + (d.root ? "Root" : "Member") + '</span></div><div class="dim">@' + esc(d.name) + " · " + d.powers.filter((x) => x.have).length + " of " + d.powers.length + ' powers are yours</div><div class="powers">' + d.powers.map((x) => '<span class="pill' + (x.have ? " gold" : " off") + '" title="' + esc(x.scope) + '">' + esc(x.label.split(" (")[0]) + "</span>").join("") + "</div></div></div>" +
+			'<div class="cards">' +
+			statCard("Standing", d.root ? "Root superadmin" : "Granted superadmin") +
+			statCard("Superadmin accounts", String(d.superadmins)) +
+			statCard("Open invitations", String(d.pending_invites)) +
+			statCard("Logins waiting on you", String(d.pending_for_me)) +
+			statCard("Your waiting logins", String(d.my_pending_logins)) +
+			statCard("Login gate", d.login_gate ? (d.approver ? "On — approver @" + d.approver : "On, but you have no approver") : "Off (master switch)") +
+			"</div>" +
+			'<h2>Broadcast</h2><div class="box"><p class="dim">One broadcast a day (the root is exempt) lands in every local account\'s notices. Last broadcast: ' + esc(d.last_broadcast ? when(d.last_broadcast) : "never") + '.</p><div class="field"><label>Message</label><textarea id="bc-text" maxlength="500" placeholder="Say it once, to everyone"></textarea></div><button class="btn primary" id="bc-send">Broadcast</button></div>' +
+			'<h2>Spotlight</h2><div class="box">' + (d.spotlight ? '<p>Current: <b>@' + esc(d.spotlight.by) + '</b> — “' + esc(d.spotlight.text) + '” <button class="btn" id="spot-clear">Clear</button></p>' : "<p class='dim'>No Spotlight is set. Pin one of your posts from the Post style tab.</p>") + "</div>" +
+			'<p class="dim">Your godmode controls live in the tabs on the left. The admin console keeps a short Superadmins summary at <a href="/admin#superadmins">/admin</a>.</p>';
+		$("#bc-send").onclick = () => act(async () => { const out = await api("broadcast", { text: $("#bc-text").value }); toast("Sent to " + out.recipients + " accounts."); route("overview"); });
+		const clear = $("#spot-clear");
+		if (clear) clear.onclick = () => act(() => api("clearSpotlight"), "Spotlight cleared.").then(() => route("overview"));
+	},
+
+	async members(main) {
+		const d = await api("members");
+		const rootRow = '<tr><td><b>@' + esc(d.root) + '</b> <span class="pill gold">root</span></td><td>code-level, can never be removed</td><td></td></tr>';
+		const grantedRows = d.granted.map((g) => "<tr><td><b>@" + esc(g.name) + "</b>" + (g.hidden ? ' <span class="pill">hidden</span>' : "") + "</td><td>approver: " + (g.approver ? "@" + esc(g.approver) : "none") + "</td><td>" + (d.me_root ? '<button class="btn danger" data-revoke="' + esc(g.name) + '">Remove from godmode</button>' : "") + "</td></tr>").join("");
+		const inviteRows = d.invites.map((i) => "<tr><td><b>@" + esc(i.name) + '</b></td><td>' + esc(i.status) + " · invited by @" + esc(i.by) + " · " + esc(when(i.at)) + "</td><td>" + (d.me_root ? '<button class="btn danger" data-revoke="' + esc(i.name) + '">Cancel invitation</button>' : "") + "</td></tr>").join("");
+		let badgeForm = "";
+		if (d.me_root) {
+			const b = (await api("overview")).badge;
+			badgeForm = '<h2>Angel badge</h2><div class="box"><p class="dim">Every godmode account wears this badge. Changing it changes it for everyone at once. Only you, the root, see these controls.</p>' +
+				'<div class="grid2"><div class="field"><label>Mark</label><select id="bd-icon">' + ["wing", "halo", "star", "feather", "crown"].map((i) => '<option value="' + i + '"' + (b.icon === i ? " selected" : "") + ">" + i + "</option>").join("") + '</select></div>' +
+				'<div class="field"><label>Label</label><input id="bd-label" value="' + esc(b.label) + '" maxlength="30"></div>' +
+				'<div class="field"><label>Colour</label><input type="color" id="bd-color" value="' + esc(b.color) + '"></div>' +
+				'<div class="field"><label>Or upload an image (PNG, GIF, WebP, up to 256 KB)</label><input type="file" id="bd-file" accept="image/png,image/gif,image/webp"></div></div>' +
+				'<div class="row"><button class="btn primary" id="bd-save">Save badge</button>' + (b.image_data ? '<button class="btn" id="bd-clear">Use the built-in mark again</button>' : "") + "</div></div>";
+		}
+		main.innerHTML = "<h1>Superadmins</h1>" +
+			'<table class="table"><tr><th>Account</th><th>Standing</th><th></th></tr>' + rootRow + grantedRows + "</table>" +
+			(d.invites.length ? '<h2>Invitations</h2><table class="table"><tr><th>Account</th><th>Status</th><th></th></tr>' + inviteRows + "</table>" : "") +
+			(d.me_root ? '<h2>Invite</h2><div class="box"><p class="dim">Only the root can invite. The invitation appears to them as an angel on their next page load; they accept by picking their login approver.</p><div class="row"><input id="inv-name" placeholder="handle"><button class="btn primary" id="inv-send">Invite to godmode</button></div></div>' : '<p class="dim">Inviting and revoking belong to the root account alone. You can see who is in; you can\'t change it.</p>') +
+			badgeForm;
+		if (d.removals && d.removals.length) main.innerHTML += '<div class="box"><h2>Removal history</h2>' + d.removals.map((r) => '<p class="dim">@' + esc(r.name) + " — removed by @" + esc(r.by) + " · " + esc(when(r.at)) + "</p>").join("") + "</div>";
+		if (d.removals && d.removals.length) main.innerHTML += '<div class="box"><h2>Removal history</h2>' + d.removals.map((r) => '<p class="dim">@' + esc(r.name) + " — removed by @" + esc(r.by) + " · " + esc(when(r.at)) + "</p>").join("") + "</div>";
+		$$("[data-revoke]", main).forEach((btn) => (btn.onclick = () => act(() => api("revoke", { name: btn.getAttribute("data-revoke") }), "Removed from godmode.").then(() => route("members"))));
+		const send = $("#inv-send");
+		if (send) send.onclick = () => act(() => api("invite", { name: $("#inv-name").value }), "Invitation sent.").then(() => route("members"));
+		const save = $("#bd-save");
+		if (save) save.onclick = async () => {
+			const body = { icon: $("#bd-icon").value, label: $("#bd-label").value, color: $("#bd-color").value };
+			const file = $("#bd-file").files[0];
+			if (file) body.image_data = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.readAsDataURL(file); });
+			await act(() => api("setBadge", body), "Badge saved.");
+			route("members");
+		};
+		const clearB = $("#bd-clear");
+		if (clearB) clearB.onclick = () => act(() => api("setBadge", { clear_image: true }), "Built-in mark restored.").then(() => route("members"));
+	},
+
+	async approvals(main) {
+		const d = await api("loginApprovals");
+		const rows = d.pending.map((r) => '<div class="box"><p><b>@' + esc(r.screen_name) + "</b> is signing in — " + esc(when(r.created_at)) + (r.ip ? ", from " + esc(r.ip) : "") + (r.user_agent ? '<br><span class="dim small">' + esc(String(r.user_agent).slice(0, 120)) + "</span>" : "") + '</p><div class="row"><button class="btn primary" data-approve="' + esc(r.id) + '">Approve</button><button class="btn danger" data-deny="' + esc(r.id) + '">Deny</button></div></div>').join("");
+		main.innerHTML = "<h1>Login approvals</h1>" +
+			(d.pending.length ? rows : '<p class="dim">No sign-ins are waiting for your decision.</p>') +
+			(d.mine.length ? '<h2>Your waiting sign-ins</h2>' + d.mine.map((r) => '<p class="dim">@' + esc(r.screen_name) + " — waiting since " + esc(when(r.created_at)) + ", expires " + esc(when(r.expires_at)) + ".</p>").join("") : "") +
+			'<p class="dim">The same list lives at <a href="/account/login-approvals">Login approvals</a> in your account pages — one list, two doors.</p>';
+		$$("[data-approve]", main).forEach((b) => (b.onclick = () => act(() => api("decideLogin", { id: b.getAttribute("data-approve"), approve: true }), "Approved.").then(() => route("approvals"))));
+		$$("[data-deny]", main).forEach((b) => (b.onclick = () => act(() => api("decideLogin", { id: b.getAttribute("data-deny"), approve: false }), "Denied.").then(() => route("approvals"))));
+	},
+
+	async mine(main) {
+		const d = await api("overview");
+		ME = d;
+		const s = await api("sessions");
+		const sessionRows = s.sessions.map((x) => "<tr><td>" + (x.current ? '<span class="pill gold">this session</span> ' : "") + esc(x.user_agent ? String(x.user_agent).slice(0, 60) : "Unknown device") + "</td><td>" + esc(x.ip || "—") + "</td><td>" + esc(when(x.last_seen_at)) + "</td><td>" + (x.current ? "" : '<button class="btn danger" data-revoke-session="' + esc(x.id) + '">Revoke</button>') + "</td></tr>").join("");
+		const historyRows = s.history.map((h) => "<tr><td>" + esc(when(h.created_at)) + "</td><td>" + esc(h.ip || "—") + "</td><td>" + esc(h.app || "") + "</td><td>" + esc(h.user_agent ? String(h.user_agent).slice(0, 60) : "") + "</td></tr>").join("");
+		main.innerHTML = "<h1>My godmode</h1>" +
+			'<div class="box"><h2>Stealth</h2><p class="dim">While hidden, other accounts — admins included — can\'t find your profile, posts or name anywhere. Superadmin accounts still can. You are currently <b>' + (d.hidden ? "hidden" : "visible") + '</b>.</p><button class="btn" id="stealth">' + (d.hidden ? "Stop hiding" : "Hide me") + "</button></div>" +
+			'<div class="box"><h2>Reading and ranking</h2><label class="row"><input type="checkbox" id="ghost"' + (d.ghost ? " checked" : "") + '> Ghost reading — your views don\'t count and your chat read receipts don\'t send</label><label class="row"><input type="checkbox" id="aura"' + (d.aura ? " checked" : "") + '> Aura boost — your posts get a lift in the home feed ranking</label><label class="row"><input type="checkbox" id="golden"' + (d.golden_replies ? " checked" : "") + '> Golden replies — your replies float to the top of threads</label></div>' +
+			'<div class="box"><h2>Hide from specific people</h2><p class="dim">Full stealth hides you from everyone; this hides you only from the accounts listed (comma separated). Full stealth wins when both are on.</p><div class="row"><input id="hidefrom" value="' + esc((d.hide_from || []).join(", ")) + '" placeholder="handles, comma separated"><button class="btn" id="hidefrom-save">Save</button></div></div>' +
+			'<div class="box"><h2>API tokens</h2><div id="tokens"><p class="dim">Loading…</p></div><p class="dim small">Make new tokens on <a href="/account/api">the API page</a> — the same tokens, listed here with their last use.</p></div>' +
+			'<div class="box"><h2>Scheduled posts</h2><div id="sched"><p class="dim">Loading…</p></div><p class="dim small">Your queue is much larger than a normal account\'s, and a post set to repeat re-queues itself after it goes out.</p></div>' +
+			(d.root ? '<div class="box"><h2>Peek mode</h2><p class="dim">Browse the instance exactly as a regular user sees it: no gold, no godmode buttons, and godmode powers refuse while you peek. Your account keeps its flag the whole time — this is a mask, not a change. You are currently <b>' + (d.peek ? "peeking" : "not peeking") + '</b>.</p><button class="btn" id="peek-toggle">' + (d.peek ? "Exit peek mode" : "Start peeking") + '</button></div>' : "") +
+			'<div class="box"><h2>Login approver</h2><p class="dim">Your sign-ins wait for this account to approve them. Empty turns your gate off.</p><div class="row"><input id="approver" value="' + esc(d.approver || "") + '" placeholder="your alt\'s handle"><button class="btn" id="approver-save">Save</button></div></div>' +
+			'<div class="box"><h2>My badge</h2><div class="row"><select id="my-badge">' + BADGES.map((b) => '<option value="' + b + '">' + BADGE_LABEL[b] + "</option>").join("") + '</select><button class="btn" id="my-badge-save">Wear it</button></div><p class="dim small">The angel badge and godmode checkmark come with godmode itself; this picks your verified type.</p></div>' +
+			'<div class="box"><h2>My counts</h2><div class="row"><input id="my-followers" type="number" min="0" placeholder="Followers shown"><input id="my-following" type="number" min="0" placeholder="Following shown"><button class="btn" id="my-counts-save">Save counts</button><button class="btn" id="my-counts-clear">Clear</button></div></div>' +
+			'<div class="box"><h2>Joined date</h2><p class="dim">The date your profile shows. Your real join date never changes.</p><div class="row"><input id="joined" type="date" value="' + (d.joined_display ? new Date(d.joined_display).toISOString().slice(0, 10) : "") + '"><button class="btn" id="joined-save">Save</button><button class="btn" id="joined-clear">Use the real date</button></div></div>' +
+			'<div class="box"><h2>Links</h2><p><a href="/admin">Admin panel</a> (your own page there has sign-in-as and the rest) · <a href="/account/login-approvals">Login approvals page</a> · <a href="/account/godmode">Godmode account page</a></p></div>' +
+			"<h2>Sessions</h2>" + (sessionRows ? '<table class="table"><tr><th>Device</th><th>Address</th><th>Last seen</th><th></th></tr>' + sessionRows + "</table>" : '<p class="dim">No sessions recorded.</p>') +
+			'<p><button class="btn danger" id="revoke-others">Revoke all other sessions</button></p>' +
+			"<h2>Sign-in history</h2>" + (historyRows ? '<table class="table"><tr><th>When</th><th>Address</th><th>App</th><th>Device</th></tr>' + historyRows + "</table>" : '<p class="dim">No sign-ins recorded.</p>') +
+			'<p class="dim small">You also get a notice on every sign-in to your account, and a different one when it comes from a new device or address.</p>';
+		$("#stealth").onclick = () => act(() => api("setPrefs", { hidden: !d.hidden }), "Saved.").then(() => route("mine"));
+		$("#ghost").onchange = (e) => act(() => api("setPrefs", { ghost: e.target.checked }), "Saved.");
+		$("#aura").onchange = (e) => act(() => api("setPrefs", { aura: e.target.checked }), "Saved.");
+		$("#golden").onchange = (e) => act(() => api("setPrefs", { golden_replies: e.target.checked }), "Saved.");
+		$("#hidefrom-save").onclick = () => act(() => api("setHideFrom", { names: $("#hidefrom").value.split(",").map((x) => x.trim()).filter(Boolean) }), "Saved.").then(() => route("mine"));
+		api("apiTokens").then((t) => { $("#tokens").innerHTML = t.tokens.length ? t.tokens.map((x) => '<p class="dim">' + esc(x.name) + " · " + esc(x.scope) + " · created " + esc(when(x.created_at)) + (x.last_used_at ? " · last used " + esc(when(x.last_used_at)) : " · never used") + ' <button class="btn danger" data-untok="' + esc(x.id) + '">Revoke</button></p>').join("") : '<p class="dim">No tokens.</p>'; $$("[data-untok]", main).forEach((b) => (b.onclick = () => act(() => api("revokeApiToken", { id: b.getAttribute("data-untok") }), "Revoked.").then(() => route("mine")))); });
+		$("#approver-save").onclick = () => act(() => api("setMyApprover", { approver: $("#approver").value }), "Approver saved.").then(() => route("mine"));
+		$("#my-badge-save").onclick = () => act(() => api("setMyBadge", { badge: $("#my-badge").value || null }), "Badge saved.");
+		$("#my-counts-save").onclick = () => act(() => api("setMyCounts", { followers: $("#my-followers").value === "" ? null : Number($("#my-followers").value), following: $("#my-following").value === "" ? null : Number($("#my-following").value) }), "Counts saved.");
+		$("#my-counts-clear").onclick = () => act(() => api("setMyCounts", {}), "Counts cleared.");
+		api("scheduledMine").then((t) => { const el = $("#sched"); if (el) el.innerHTML = t.scheduled.length ? t.scheduled.map((x) => '<p class="dim">' + esc(when(x.execute_at)) + " · " + esc((x.text || "").slice(0, 80)) + ' · repeats: <select data-recur="' + esc(x.id) + '"><option value="">never</option><option value="daily"' + (x.recur === "daily" ? " selected" : "") + '>daily</option><option value="weekly"' + (x.recur === "weekly" ? " selected" : "") + ">weekly</option></select></p>").join("") : '<p class="dim">Nothing scheduled.</p>'; $$("[data-recur]", main).forEach((sel) => (sel.onchange = () => act(() => api("setRecur", { id: sel.getAttribute("data-recur"), recur: sel.value || null }), "Saved."))); });
+		const peekBtn = $("#peek-toggle");
+		if (peekBtn) peekBtn.onclick = () => act(() => api("setPeek", { on: !d.peek }), d.peek ? "Peek mode off." : "Peeking — reload the app to see it as everyone else does.").then(() => route("mine"));
+		$("#joined-save").onclick = () => act(() => api("setJoined", { date: $("#joined").value }), "Joined date saved.");
+		$("#joined-clear").onclick = () => act(() => api("setJoined", { date: "" }), "Real date restored.");
+		$$("[data-revoke-session]", main).forEach((b) => (b.onclick = () => act(() => api("revokeSession", { id: b.getAttribute("data-revoke-session") }), "Session revoked.").then(() => route("mine"))));
+		$("#revoke-others").onclick = () => act(async () => { const out = await api("revokeOtherSessions"); toast("Revoked " + out.count + " sessions."); }).then(() => route("mine"));
+	},
+
+	async posts(main) {
+		const d = await api("defaultStyle");
+		const mine = await api("myPosts");
+		const ov = await api("overview");
+		const postRows = mine.posts.map((p) => '<div class="box"><p style="margin:0 0 6px">' + esc(p.text.slice(0, 200)) + '</p><p class="dim small">' + esc(when(p.created_at)) + " · id " + esc(p.id) + '</p><div class="row"><button class="btn" data-restyle="' + esc(p.id) + '">Restyle with the form above</button><button class="btn" data-spotlight="' + esc(p.id) + '">Make it the Spotlight</button><input type="datetime-local" id="redate-' + esc(p.id) + '"><button class="btn" data-redate="' + esc(p.id) + '">Re-date</button></div></div>').join("");
+		const trash = await api("trash");
+		const trashRows = trash.trash.map((p) => '<div class="box"><p style="margin:0 0 6px">' + esc(p.text.slice(0, 200)) + '</p><p class="dim small">Deleted ' + esc(when(p.trashed_at)) + '</p><div class="row"><button class="btn" data-restore="' + esc(p.id) + '">Restore</button><button class="btn danger" data-hard="' + esc(p.id) + '">Delete for good</button></div></div>').join("");
+		main.innerHTML = "<h1>Post style</h1>" +
+			'<div class="box"><h2>Your default style</h2><p class="dim">Every new post of yours is born with this style. Changing it doesn\'t restyle posts already made — use the buttons under each post for that.</p>' + styleForm("ds", d.style) + '<div class="field"><label>Preview</label><div id="ds-preview"></div></div><button class="btn primary" id="ds-save">Save default</button></div>' +
+			"<h2>Your recent posts</h2>" + (postRows || '<p class="dim">No posts yet.</p>') +
+			"<h2>Trash</h2><p class='dim'>Posts you delete wait here for 30 days, restorable, before they're really gone.</p>" + (trashRows || '<p class="dim">Trash is empty.</p>');
+		const paint = () => { $("#ds-preview").innerHTML = previewPost(readStyle("ds"), ov.display_name, ov.name, "This is what your posts look like. The style is yours alone."); };
+		paint();
+		$$("select, input", main).forEach((el) => el.addEventListener("input", paint));
+		$("#ds-save").onclick = () => act(() => api("setDefaultStyle", { style: readStyle("ds") }), "Default style saved.");
+		$$("[data-restyle]", main).forEach((b) => (b.onclick = () => act(() => api("restylePost", { post_id: b.getAttribute("data-restyle"), style: readStyle("ds") }), "Restyled.").then(() => route("posts"))));
+		$$("[data-spotlight]", main).forEach((b) => (b.onclick = () => act(() => api("setSpotlight", { post_id: b.getAttribute("data-spotlight") }), "Spotlight set.").then(() => route("posts"))));
+		$$("[data-redate]", main).forEach((b) => (b.onclick = () => { const v = $("#redate-" + b.getAttribute("data-redate")).value; if (v) act(() => api("redate", { post_id: b.getAttribute("data-redate"), at: new Date(v).toISOString() }), "Re-dated.").then(() => route("posts")); }));
+		$$("[data-restore]", main).forEach((b) => (b.onclick = () => act(() => api("trashRestore", { id: b.getAttribute("data-restore") }), "Restored.").then(() => route("posts"))));
+		$$("[data-hard]", main).forEach((b) => (b.onclick = () => act(() => api("trashDelete", { id: b.getAttribute("data-hard") }), "Deleted for good.").then(() => route("posts"))));
+	},
+
+	async profile(main) {
+		const ov = await api("overview");
+		const isRoot = ov.root;
+		let target = "";
+		const load = async () => {
+			const d = await api("profileStyle", target ? { name: target } : {});
+			const s = d.style;
+			const sel = (name, opts, val) => '<select id="pf-' + name + '">' + opts.map((o) => '<option value="' + o + '"' + (o === val ? " selected" : "") + ">" + o + "</option>").join("") + "</select>";
+			main.innerHTML = "<h1>Profile style</h1>" +
+				(isRoot ? '<div class="box"><div class="row"><span>Whose:</span><input id="pf-name" value="' + esc(target) + '" placeholder="your handle, or another godmode account\'s"><button class="btn" id="pf-load">Load</button></div></div>' : "") +
+				'<div class="grid2"><div class="box"><h2>Settings' + (target ? " for @" + esc(target) : "") + "</h2>" +
+				'<div class="field"><label>Page background</label>' + sel("bg_kind", ["none", "gradient", "aurora", "image"], s.bg_kind) + '</div>' +
+				'<div class="row"><div class="field"><label>Gradient from</label><input type="color" id="pf-bg_from" value="' + esc(s.bg_from) + '"></div><div class="field"><label>Gradient to</label><input type="color" id="pf-bg_to" value="' + esc(s.bg_to) + '"></div></div>' +
+				'<div class="field"><label>Background image (up to 512 KB)</label><input type="file" id="pf-bgfile" accept="image/png,image/gif,image/webp,image/jpeg">' + (s.has_bg_image ? ' <button class="btn" id="pf-bgclear">Remove image</button>' : "") + "</div>" +
+				'<div class="field"><label>Banner treatment</label>' + sel("banner", ["plain", "shine", "parallax", "overlay"], s.banner) + '</div>' +
+				'<div class="field"><label>Animated banner (GIF or short looping video, up to 4 MB)</label><input type="file" id="pf-animfile" accept="image/gif,video/mp4,video/webm">' + (s.has_banner_anim ? ' <button class="btn" id="pf-animclear">Remove animated banner</button>' : "") + "</div>" +
+				'<div class="field"><label>Profile song (short audio clip — visitors play it with a button, it never autoplays)</label><input type="file" id="pf-songfile" accept="audio/*">' + (s.has_song ? ' <button class="btn" id="pf-songclear">Remove song</button>' : "") + '</div>' +
+				'<div class="field"><label>Song title</label><input id="pf-song_title" value="' + esc(s.song_title || "") + '" maxlength="80"></div>' +
+				'<div class="field"><label>Avatar shape (applies everywhere your avatar appears)</label>' + sel("avatar_shape", SHAPE_LIST, s.avatar_shape) + '</div>' +
+				'<div class="row"><div class="field"><label>Morph alternate 1</label>' + sel("avatar_shape_alt1", [""].concat(SHAPE_LIST), s.avatar_shape_alt1) + '</div><div class="field"><label>Morph alternate 2</label>' + sel("avatar_shape_alt2", [""].concat(SHAPE_LIST), s.avatar_shape_alt2) + '</div></div>' +
+				'<div class="field"><label>Overlays (stack freely)</label><span>' + ["halo", "wings", "crown"].map((o) => '<label class="row" style="display:inline-flex;margin-right:12px"><input type="checkbox" id="pf-ov-' + o + '"' + (s.avatar_overlays.includes(o) ? " checked" : "") + "> " + o + "</label>").join("") + '</span></div>' +
+				'<label class="row"><input type="checkbox" id="pf-avatar_morph"' + (s.avatar_morph ? " checked" : "") + '> Shape morph — slowly cycle the shape through the alternates</label>' +
+				'<div class="row"><div class="field"><label>Crown style</label>' + sel("crown_style", ["classic", "spiky", "tiara"], s.crown_style) + '</div><div class="field"><label>Crown jewel</label>' + sel("crown_jewel", ["gem", "star", "heart", "bolt", "initial"], s.crown_jewel) + '</div><div class="field"><label>Jewel colour</label><input type="color" id="pf-crown_jewel_color" value="' + esc(s.crown_jewel_color) + '"></div></div>' +
+				'<div class="row"><div class="field"><label>Halo colour</label><input type="color" id="pf-halo_color" value="' + esc(s.halo_color) + '"></div><div class="field"><label>Wings colour</label><input type="color" id="pf-wings_color" value="' + esc(s.wings_color) + '"></div></div>' +
+				'<label class="row"><input type="checkbox" id="pf-avatar_spin"' + (s.avatar_spin ? " checked" : "") + '> Slow spin (30 seconds a turn)</label>' +
+				'<label class="row"><input type="checkbox" id="pf-avatar_hover"' + (s.avatar_hover ? " checked" : "") + '> Hover pop — the avatar grows a little under the pointer</label>' +
+				'<div class="row"><div class="field"><label>Ring style</label>' + sel("ring_style", ["none", "solid", "double", "dashed", "gradient"], s.ring_style) + '</div><div class="field"><label>Ring / overlay colour</label><input type="color" id="pf-ring_color" value="' + esc(s.ring_color) + '"></div></div>' +
+				'<div class="field"><label>Name font</label>' + sel("name_font", ["default", "serif", "mono", "condensed"], s.name_font) + '</div>' +
+				'<label class="row"><input type="checkbox" id="pf-name_gradient"' + (s.name_gradient ? " checked" : "") + '> Animated gradient name</label>' +
+				'<div class="row"><div class="field"><label>Gradient from</label><input type="color" id="pf-name_from" value="' + esc(s.name_from) + '"></div><div class="field"><label>Gradient to</label><input type="color" id="pf-name_to" value="' + esc(s.name_to) + '"></div></div>' +
+				'<label class="row"><input type="checkbox" id="pf-bio_links"' + (s.bio_links ? " checked" : "") + '> Accent-coloured links in the bio</label>' +
+				'<div class="field"><label>Marquee line (scrolls under your bio)</label><input id="pf-marquee" value="' + esc(s.marquee) + '"></div>' +
+				'<div class="field"><label>Showcase post ids (up to 4, comma-separated)</label><input id="pf-showcase" value="' + esc((s.showcase || []).join(", ")) + '"></div>' +
+				'<div class="field"><label>Intro animation</label>' + sel("intro", ["none", "sweep", "reveal"], s.intro) + '</div>' +
+				'<div class="field"><label>Widget card</label>' + sel("widget_kind", ["none", "text", "age", "views"], s.widget_kind) + '</div>' +
+				'<div class="field"><label>Widget title</label><input id="pf-widget_title" value="' + esc(s.widget_title) + '"></div>' +
+				'<div class="field"><label>Widget body (for the text kind)</label><input id="pf-widget_body" value="' + esc(s.widget_body) + '"></div>' +
+				'<label class="row"><input type="checkbox" id="pf-badges_angel"' + (s.badges_angel ? " checked" : "") + '> Show the angel badge</label>' +
+				'<label class="row"><input type="checkbox" id="pf-badges_check"' + (s.badges_check ? " checked" : "") + '> Show the godmode checkmark</label>' +
+				'<div class="field"><label>Badge order</label>' + sel("badges_order", ["angel-first", "check-first"], s.badges_order) + '</div>' +
+				'<button class="btn primary" id="pf-save">Save profile style</button></div>' +
+				'<div><h2>Preview</h2><div id="pf-stage"></div><div id="pf-preview"></div><p class="dim small">A mock of the profile header with these settings. The real thing renders in the app through the injected layer.</p></div></div>';
+			const read = () => ({ crown_style: ($("#pf-crown_style") || {}).value || s.crown_style, crown_jewel: ($("#pf-crown_jewel") || {}).value || s.crown_jewel, crown_jewel_color: ($("#pf-crown_jewel_color") || {}).value || s.crown_jewel_color, halo_color: ($("#pf-halo_color") || {}).value || s.halo_color, wings_color: ($("#pf-wings_color") || {}).value || s.wings_color, bg_kind: $("#pf-bg_kind").value, bg_from: $("#pf-bg_from").value, bg_to: $("#pf-bg_to").value, banner: $("#pf-banner").value, avatar_shape: $("#pf-avatar_shape").value, avatar_shape_alt1: $("#pf-avatar_shape_alt1").value, avatar_shape_alt2: $("#pf-avatar_shape_alt2").value, avatar_overlays: ["halo", "wings", "crown"].filter((o) => $("#pf-ov-" + o).checked), avatar_morph: $("#pf-avatar_morph").checked, avatar_spin: $("#pf-avatar_spin").checked, avatar_hover: $("#pf-avatar_hover").checked, ring_style: $("#pf-ring_style").value, ring_color: $("#pf-ring_color").value, name_font: $("#pf-name_font").value, name_gradient: $("#pf-name_gradient").checked, name_from: $("#pf-name_from").value, name_to: $("#pf-name_to").value, bio_links: $("#pf-bio_links").checked, marquee: $("#pf-marquee").value, showcase: $("#pf-showcase").value.split(",").map((x) => x.trim()).filter(Boolean), song_title: ($("#pf-song_title") || {}).value || s.song_title, intro: $("#pf-intro").value, widget_kind: $("#pf-widget_kind").value, widget_title: $("#pf-widget_title").value, widget_body: $("#pf-widget_body").value, badges_angel: $("#pf-badges_angel").checked, badges_check: $("#pf-badges_check").checked, badges_order: $("#pf-badges_order").value });
+			const paint = () => {
+				const st = read();
+				$("#pf-stage").innerHTML = '<div class="avstage ring-' + st.ring_style + (st.avatar_spin ? " spin" : "") + (st.avatar_hover ? " hoverpop" : "") + '" style="--rc:' + esc(st.ring_color) + ";color:" + esc(st.ring_color) + '">' + st.avatar_overlays.map((o) => OV_SVG[o]).join("") + '<img class="face shp-' + st.avatar_shape + '" src="' + esc(d.avatar_url || "/public/favicon.png") + '" alt=""></div><p class="dim small" style="text-align:center">Your avatar, as it appears everywhere. ' + (st.avatar_morph ? "It morphs through: " + [st.avatar_shape, st.avatar_shape_alt1, st.avatar_shape_alt2].filter(Boolean).join(" → ") + "." : "") + "</p>";
+				$("#pf-preview").innerHTML = '<div class="pv"><div class="banner ' + (st.banner === "shine" ? "shine" : "") + '" style="' + (d.banner_url ? "background-image:url(" + esc(d.banner_url) + ")" : "") + '"></div><div class="head">' +
+					'<img class="avatar shp-' + st.avatar_shape + '" src="' + esc(d.avatar_url || "/public/favicon.png") + '" alt="">' +
+					'<div class="pname ' + (st.name_gradient ? "grad" : "") + " " + (st.name_font !== "default" ? st.name_font : "") + '" style="--gf:' + esc(st.name_from) + ";--gt:" + esc(st.name_to) + '">' + esc(d.display_name) + "</div>" +
+					'<div class="dim">@' + esc(d.name) + "</div>" +
+					(st.marquee ? '<div class="marquee"><span>' + esc(st.marquee) + "</span></div>" : "") +
+					(st.widget_kind !== "none" ? '<div class="box" style="margin-top:10px"><b>' + esc(st.widget_title || "Widget") + "</b><br>" + esc(st.widget_kind === "text" ? st.widget_body : st.widget_kind === "age" ? "account age in days" : "total post views") + "</div>" : "") +
+					"</div></div>";
+			};
+			paint();
+			$$("select, input", main).forEach((el) => el.addEventListener("input", paint));
+			$("#pf-save").onclick = async () => {
+				const body = { style: read() };
+				if (target) body.name = target;
+				const file = $("#pf-bgfile").files[0];
+				if (file) body.bg_image_data = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.readAsDataURL(file); });
+				const anim = $("#pf-animfile") && $("#pf-animfile").files[0];
+				if (anim) body.banner_anim_data = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.readAsDataURL(anim); });
+				const song = $("#pf-songfile") && $("#pf-songfile").files[0];
+				if (song) body.song_data = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.readAsDataURL(song); });
+				await act(() => api("setProfileStyle", body), "Profile style saved.");
+				load();
+			};
+			const clearBg = $("#pf-bgclear");
+			if (clearBg) clearBg.onclick = () => act(() => api("setProfileStyle", { style: read(), clear_bg_image: true, ...(target ? { name: target } : {}) }), "Image removed.").then(load);
+			const clearAnim = $("#pf-animclear");
+			if (clearAnim) clearAnim.onclick = () => act(() => api("setProfileStyle", { style: read(), clear_banner_anim: true, ...(target ? { name: target } : {}) }), "Animated banner removed.").then(load);
+			const clearSong = $("#pf-songclear");
+			if (clearSong) clearSong.onclick = () => act(() => api("setProfileStyle", { style: read(), clear_song: true, ...(target ? { name: target } : {}) }), "Song removed.").then(load);
+			const loadBtn = $("#pf-load");
+			if (loadBtn) loadBtn.onclick = () => { target = $("#pf-name").value.trim().replace(/^@/, ""); load(); };
+		};
+		await load();
+	},
+
+	async vault(main) {
+		const d = await api("overview");
+		const rows = d.vault.map((h) => '<tr><td><b>@' + esc(h) + '</b></td><td><button class="btn" data-swap="' + esc(h) + '">Swap to it</button> <button class="btn danger" data-release="' + esc(h) + '">Release</button></td></tr>').join("");
+		main.innerHTML = "<h1>Handle vault</h1>" +
+			'<p class="dim">Handles in your vault are yours forever, free — no expiry, and nobody else can take, buy or request them. Swapping makes the chosen handle yours and puts the one you give up into the vault.</p>' +
+			(rows ? '<table class="table"><tr><th>Handle</th><th></th></tr>' + rows + "</table>" : '<p class="dim">Your vault is empty.</p>') +
+			'<div class="box"><div class="row"><input id="vault-new" placeholder="handle to reserve"><button class="btn primary" id="vault-add">Reserve</button></div></div>';
+		$("#vault-add").onclick = () => act(() => api("vaultReserve", { handle: $("#vault-new").value }), "Reserved.").then(() => route("vault"));
+		$$("[data-swap]", main).forEach((b) => (b.onclick = () => act(() => api("vaultSwap", { handle: b.getAttribute("data-swap") }), "Swapped. Reload the app to see your new handle.").then(() => route("vault"))));
+		$$("[data-release]", main).forEach((b) => (b.onclick = () => act(() => api("vaultRelease", { handle: b.getAttribute("data-release") }), "Released.").then(() => route("vault"))));
+	},
+
+	async xray(main) {
+		const v = await api("visitors");
+		const rows = v.visitors.map((x) => '<tr><td>' + esc(when(x.created_at)) + '</td><td><a href="/' + esc(x.screen_name) + '">@' + esc(x.screen_name) + "</a></td><td>" + esc(x.name) + "</td></tr>").join("");
+		main.innerHTML = "<h1>X-ray</h1><h2>Who viewed your profile</h2>" +
+			(rows ? '<table class="table"><tr><th>When</th><th>Account</th><th>Name</th></tr>' + rows + "</table>" : '<p class="dim">No visits recorded.</p>') +
+			'<h2>Post X-ray</h2><div class="box"><div class="row"><input id="xray-id" placeholder="post id"><button class="btn primary" id="xray-go">Look</button></div><div id="xray-out"></div></div>';
+		$("#xray-go").onclick = () => act(async () => {
+			const d = await api("xray", { post_id: $("#xray-id").value.trim() });
+			const p = d.post;
+			$("#xray-out").innerHTML = '<p style="margin-top:12px"><b>@' + esc(p.author) + "</b> · " + esc(when(p.created_at)) + (p.edit_count ? " · edited ×" + p.edit_count : "") + (p.hidden ? " · hidden" : "") + (p.trashed_at ? " · trashed" : "") + '</p><p>' + esc(p.text) + '</p><div class="cards">' + statCard("Views", String(p.views)) + statCard("Likes", String(p.likes)) + statCard("Reposts", String(p.reposts)) + statCard("Replies", String(p.replies)) + statCard("Bookmarks", String(p.bookmarks)) + statCard("Quotes", String(p.quotes)) + "</div>" +
+				((d.likers && d.likers.length) ? '<h2 style="margin-top:14px">Liked by</h2><p class="dim">' + d.likers.map((x) => "@" + esc(x.screen_name)).join(", ") + "</p>" : "") +
+				((d.bookmarkers && d.bookmarkers.length) ? '<h2 style="margin-top:14px">Bookmarked by</h2><p class="dim">' + d.bookmarkers.map((x) => "@" + esc(x.screen_name)).join(", ") + "</p>" : "");
+		});
+	},
+
+
+	async pulse(main) {
+		const paint = async () => {
+			const d = await api("pulse");
+			main.innerHTML = "<h1>Instance Pulse</h1><p class=\"dim\">Everything happening, one river. Godmode logins never appear here.</p>" +
+				d.events.map((e) => '<div class="box" style="padding:9px 14px"><span class="pill gold">' + esc(e.kind) + "</span> <b>@" + esc(e.who || "—") + '</b> <span class="dim">' + esc(e.target || "") + " · " + esc(when(e.at)) + "</span></div>").join("");
+		};
+		await paint();
+	},
+
+	async people(main) {
+		const states = await api("moderationStates").catch(() => ({ states: [] }));
+		main.innerHTML = "<h1>People</h1>" +
+			'<div class="box"><h2>Timeout / shadowban</h2><div class="row"><input id="mod-name" placeholder="handle"><input id="mod-hours" type="number" min="1" value="24" style="width:90px"><input id="mod-reason" placeholder="reason (kept in the audit log)"><button class="btn" id="mod-timeout">Timeout</button><button class="btn" id="mod-shadow">Shadowban</button><button class="btn" id="mod-lift">Lift both</button></div>' +
+			(states.states.length ? states.states.map((x) => '<p class="dim">@' + esc(x.name) + (x.shadowbanned ? ' · <span class="pill">shadowbanned</span>' : "") + (x.timeout_until ? " · timed out until " + esc(when(x.timeout_until)) : "") + (x.timeout_reason ? " · " + esc(x.timeout_reason) : "") + "</p>").join("") : '<p class="dim">Nobody is timed out or shadowbanned.</p>') + "</div>" +
+			'<div class="box"><h2>Watchlist</h2><div id="watch"><p class="dim">Loading…</p></div><div class="row"><input id="watch-value" placeholder="handle or keyword"><select id="watch-kind"><option value="account">account</option><option value="keyword">keyword</option></select><button class="btn" id="watch-add">Watch</button></div></div>' +
+			'<div class="box"><h2>Followers</h2><div id="fol"><p class="dim">Loading…</p></div><div class="row"><button class="btn" id="fol-csv">Download CSV</button><button class="btn primary" id="follow-all">Follow everyone</button><button class="btn danger" id="unfollow-all">Unfollow everyone</button></div><p class="dim small">Unfollow-all keeps godmode accounts, @cluck and @money followed.</p></div>' +
+			'<div class="box"><h2>Bulk cleanup</h2><p class="dim">Move your own posts to your trash by date range and/or keyword. You get a count before anything happens.</p><div class="row"><input id="bulk-from" type="date"><input id="bulk-to" type="date"><input id="bulk-kw" placeholder="keyword"><button class="btn" id="bulk-preview">Count</button><button class="btn danger" id="bulk-go">Trash them</button></div><p class="dim" id="bulk-out"></p></div>';
+		const paintWatch = async () => { const w = await api("watchlist"); $("#watch").innerHTML = (w.watch.accounts.map((a) => '<p class="dim">@' + esc(a) + ' <button class="btn" data-unwatch="account|' + esc(a) + '">stop</button></p>').join("") + w.watch.keywords.map((k) => '<p class="dim">“' + esc(k) + '” <button class="btn" data-unwatch="keyword|' + esc(k) + '">stop</button></p>').join("")) || '<p class="dim">Watching nothing.</p>'; $$("[data-unwatch]", main).forEach((b) => (b.onclick = () => { const [kind, value] = b.getAttribute("data-unwatch").split("|"); act(() => api("watchRemove", { kind, value }), "Stopped.").then(paintWatch); })); };
+		paintWatch();
+		$("#watch-add").onclick = () => act(() => api("watchAdd", { kind: $("#watch-kind").value, value: $("#watch-value").value }), "Watching.").then(paintWatch);
+		api("followers").then((f) => { $("#fol").innerHTML = '<p class="dim">' + f.followers.length + " followers shown (up to 500) · " + f.new_28d + " new in 28 days · " + f.blocked_by + " accounts have blocked you. " + esc(f.note) + "</p>" + f.followers.slice(0, 60).map((x) => '<p class="dim">@' + esc(x.name) + " · " + esc(when(x.at)) + "</p>").join(""); $("#fol-csv").onclick = () => { const csv = "handle,display name,followed at\n" + f.followers.map((x) => [x.name, '"' + String(x.display || "").replace(/"/g, '""') + '"', x.at].join(",")).join("\n"); const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "followers.csv"; a.click(); }; });
+		$("#follow-all").onclick = () => act(async () => { const o = await api("followAll"); toast("Followed " + o.followed + " accounts."); });
+		$("#unfollow-all").onclick = () => act(async () => { const o = await api("unfollowAll"); toast("Unfollowed " + o.unfollowed + "; kept " + o.kept + "."); });
+		$("#mod-timeout").onclick = () => act(() => api("timeoutUser", { name: $("#mod-name").value, hours: Number($("#mod-hours").value), reason: $("#mod-reason").value }), "Timed out.").then(() => route("people"));
+		$("#mod-shadow").onclick = () => act(() => api("shadowbanUser", { name: $("#mod-name").value, on: true, reason: $("#mod-reason").value }), "Shadowbanned.").then(() => route("people"));
+		$("#mod-lift").onclick = () => act(async () => { await api("liftTimeout", { name: $("#mod-name").value }); await api("shadowbanUser", { name: $("#mod-name").value, on: false, reason: "" }); }, "Lifted.").then(() => route("people"));
+		$("#bulk-preview").onclick = () => act(async () => { const o = await api("bulkCleanup", { from: $("#bulk-from").value, to: $("#bulk-to").value, keyword: $("#bulk-kw").value }); $("#bulk-out").textContent = o.count + " of your posts match."; });
+		$("#bulk-go").onclick = () => act(async () => { const o = await api("bulkCleanup", { from: $("#bulk-from").value, to: $("#bulk-to").value, keyword: $("#bulk-kw").value, execute: true }); toast("Trashed " + o.trashed + " posts."); });
+	},
+
+	async emoji(main) {
+		const d = await api("emojiList");
+		main.innerHTML = "<h1>My emoji</h1><p class=\"dim\">Yours render as images when you write :shortcode: in a post. Granted accounts get 20; the root is uncapped.</p>" +
+			d.emoji.map((e) => '<p><img src="' + esc(e.url) + '" style="width:22px;height:22px;vertical-align:-5px"> <span class="mono">:' + esc(e.shortcode) + ':</span> <button class="btn danger" data-emoji-del="' + esc(e.shortcode) + '">Remove</button></p>').join("") +
+			'<div class="box"><h2>Add one</h2><div class="row"><input id="em-code" placeholder="shortcode"><input type="file" id="em-file" accept="image/png,image/gif,image/webp"><button class="btn primary" id="em-add">Add emoji</button></div></div>';
+		$$("[data-emoji-del]", main).forEach((b) => (b.onclick = () => act(() => api("emojiRemove", { shortcode: b.getAttribute("data-emoji-del") }), "Removed.").then(() => route("emoji"))));
+		$("#em-add").onclick = () => act(async () => { const f = $("#em-file").files[0]; if (!f) throw new Error("Pick an image."); const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(f); }); await api("emojiAdd", { shortcode: $("#em-code").value, image_data: data }); }, "Added.").then(() => route("emoji"));
+	},
+
+	async featured(main) {
+		const d = await api("featuredMine");
+		main.innerHTML = "<h1>Featured</h1><p class=\"dim\">Feature any post by id — yours or anyone's. Featured posts collect on the <a href=\"/featured\">Featured wall</a>. Featuring someone else's post tells them.</p>" +
+			'<div class="box"><div class="row"><input id="feat-id" placeholder="post id"><button class="btn primary" id="feat-go">Feature it</button></div><div class="row" style="margin-top:8px"><input id="feat-post" placeholder="post id (for a featured reply)"><input id="feat-reply" placeholder="reply id"><button class="btn" id="feat-reply-go">Feature reply</button><button class="btn" id="feat-reply-clear">Clear featured reply</button></div></div>' +
+			d.featured.map((f) => '<div class="box"><p style="margin:0 0 6px">' + esc(f.text.slice(0, 240)) + '</p><p class="dim small">@' + esc(f.author) + " · " + esc(when(f.at)) + '</p><button class="btn danger" data-unfeat="' + esc(f.id) + '">Unfeature</button></div>').join("");
+		$("#feat-go").onclick = () => act(() => api("featurePost", { post_id: $("#feat-id").value.trim() }), "Featured.").then(() => route("featured"));
+		$("#feat-reply-go").onclick = () => act(() => api("setFeaturedReply", { post_id: $("#feat-post").value.trim(), reply_id: $("#feat-reply").value.trim() }), "Reply featured.");
+		$("#feat-reply-clear").onclick = () => act(() => api("setFeaturedReply", { post_id: $("#feat-post").value.trim(), reply_id: "" }), "Cleared.");
+		$$("[data-unfeat]", main).forEach((b) => (b.onclick = () => act(() => api("unfeaturePost", { post_id: b.getAttribute("data-unfeat") }), "Unfeatured.").then(() => route("featured"))));
+	},
+
+	async instance(main) {
+		const d = await api("mood");
+		main.innerHTML = "<h1>Instance</h1>" +
+			'<div class="box"><h2>Instance mood</h2><p class="dim">A banner every signed-in account sees, and an accent tint. Root only.</p><div class="field"><label>Banner text</label><input id="mood-text" value="' + esc(d.mood.text) + '"></div><div class="field"><label>Banner link (optional)</label><input id="mood-link" value="' + esc(d.mood.link) + '"></div><div class="field"><label>Accent colour</label><input type="color" id="mood-accent" value="' + esc(d.mood.accent || "#e2b719") + '"></div><div class="row"><button class="btn primary" id="mood-save">Save mood</button><button class="btn" id="mood-clear">Clear</button></div></div>' +
+			'<div class="box"><h2>Maintenance mode</h2><p class="dim">While on, everyone but godmode accounts gets the maintenance page. Currently <b>' + (d.maintenance.on ? "ON" : "off") + '</b>.</p><div class="field"><label>Message</label><input id="maint-msg" value="' + esc(d.maintenance.message) + '"></div><div class="row"><button class="btn danger" id="maint-on">Turn on</button><button class="btn" id="maint-off">Turn off</button></div></div>' +
+			'<div class="box"><h2>Backup</h2><p class="dim">A full database backup (the same dump the updater makes), downloaded to this device. Root only.</p><a class="btn primary" href="/godmode/backup">Download backup</a></div>' +
+			'<div class="box"><h2>Gift an avatar style</h2><p class="dim">Give any account a shaped, crowned, ringed avatar — cosmetics only, no godmode powers come with it. They can\'t change it; you remove it by clearing.</p><div class="row"><input id="gift-name" placeholder="handle"><button class="btn" id="gift-load">Load their avatar settings</button></div><div id="gift-form"></div></div>';
+		$("#mood-save").onclick = () => act(() => api("setMood", { text: $("#mood-text").value, link: $("#mood-link").value, accent: $("#mood-accent").value }), "Mood saved.");
+		$("#mood-clear").onclick = () => act(() => api("setMood", { text: "", link: "", accent: "" }), "Mood cleared.").then(() => route("instance"));
+		$("#maint-on").onclick = () => act(() => api("setMaintenance", { on: true, message: $("#maint-msg").value }), "Maintenance on.").then(() => route("instance"));
+		$("#maint-off").onclick = () => act(() => api("setMaintenance", { on: false, message: "" }), "Maintenance off.").then(() => route("instance"));
+		$("#gift-load").onclick = () => act(async () => { const g = await api("avatarGift", { name: $("#gift-name").value }); const st = g.style; $("#gift-form").innerHTML = '<div class="row"><label>Shape ' + '<select id="gf-shape">' + SHAPE_LIST.map((x) => '<option' + (x === st.avatar_shape ? " selected" : "") + ">" + x + "</option>").join("") + '</select></label><label>Ring <select id="gf-ring">' + ["none", "solid", "double", "dashed", "gradient"].map((x) => '<option' + (x === st.ring_style ? " selected" : "") + ">" + x + "</option>").join("") + '</select></label><input type="color" id="gf-color" value="' + esc(st.ring_color) + '"></div><div class="row">' + ["halo", "wings", "crown"].map((o) => '<label class="row"><input type="checkbox" id="gf-ov-' + o + '"' + (st.avatar_overlays.includes(o) ? " checked" : "") + "> " + o + "</label>").join("") + '<button class="btn primary" id="gf-save">Give it</button><button class="btn danger" id="gf-clear">Clear their style</button></div>'; $("#gf-save").onclick = () => act(() => api("setAvatarGift", { name: g.name, style: { ...st, avatar_shape: $("#gf-shape").value, ring_style: $("#gf-ring").value, ring_color: $("#gf-color").value, avatar_overlays: ["halo", "wings", "crown"].filter((o) => $("#gf-ov-" + o).checked) } }), "Gifted."); $("#gf-clear").onclick = () => act(() => api("setAvatarGift", { name: g.name, clear: true }), "Cleared."); });
+	},
+
+	async managed(main) {
+		const d = await api("managedList");
+		main.innerHTML = "<h1>Managed accounts</h1><p class=\"dim\">Accounts you created and run. Root only. Open-as signs you in as them with the banner and one-click return — no time limit, and your login gate never blocks it.</p>" +
+			'<div class="box"><h2>Create one</h2><div class="row"><input id="mg-name" placeholder="handle"><input id="mg-display" placeholder="display name"><input id="mg-pass" placeholder="password (blank = generate)"><button class="btn primary" id="mg-create">Create</button></div><p class="dim" id="mg-out"></p></div>' +
+			d.managed.map((m) => '<div class="box"><p style="margin:0 0 6px"><b>' + esc(m.display) + '</b> <span class="dim">@' + esc(m.name) + " · " + esc(m.status) + '</span></p><div class="row"><button class="btn primary" data-openas="' + esc(m.id) + '">Open as</button><input id="mg-pass-' + esc(m.id) + '" placeholder="new password"><button class="btn" data-mgpass="' + esc(m.id) + "|" + esc(m.name) + '">Reset password</button><input id="mg-del-' + esc(m.id) + '" placeholder="type handle to delete"><button class="btn danger" data-mgdel="' + esc(m.id) + "|" + esc(m.name) + '">Delete</button></div></div>').join("");
+		$("#mg-create").onclick = () => act(async () => { const o = await api("managedCreate", { name: $("#mg-name").value, display: $("#mg-display").value, password: $("#mg-pass").value }); $("#mg-out").innerHTML = "Created @" + esc(o.name) + " — password (shown once): <span class=\"mono\">" + esc(o.password) + "</span>"; }, "Created.").then(() => setTimeout(() => route("managed"), 4000));
+		$$("[data-openas]", main).forEach((b) => (b.onclick = () => act(async () => { const o = await api("openManaged", { id: b.getAttribute("data-openas") }); location.href = o.url; }, "Opening…")));
+		$$("[data-mgpass]", main).forEach((b) => (b.onclick = () => { const [id, name] = b.getAttribute("data-mgpass").split("|"); act(() => api("managedResetPassword", { name, password: $("#mg-pass-" + id).value }), "Password set."); }));
+		$$("[data-mgdel]", main).forEach((b) => (b.onclick = () => { const [id, name] = b.getAttribute("data-mgdel").split("|"); act(() => api("managedDelete", { name, confirm: $("#mg-del-" + id).value }), "Deleted.").then(() => route("managed")); }));
+	},
+
+	async perms(main) {
+		const d = await api("permissions");
+		const seg = (key, scope) => '<span class="seg" data-seg="' + esc(key) + '">' + ["members", "root", "off"].map((v) => '<button data-scope="' + v + '"' + (v === scope ? ' class="on"' : "") + ">" + (v === "members" ? "Godmode members" : v === "root" ? "Only @a" : "Off") + "</button>").join("") + "</span>";
+		main.innerHTML = "<h1>Permissions</h1><p class=\"dim\">What granted godmode members get. You, the root, always have every power — these switches can never lock you out. The angel badge's look is not here: that's your emblem control, in Superadmins.</p>" +
+			d.powers.map((x) => '<div class="box row" style="justify-content:space-between"><span>' + esc(x.label) + '</span>' + seg(x.key, x.scope) + "</div>").join("") +
+			'<div class="box"><h2>Customize per member</h2><div class="row"><input id="pm-name" placeholder="member handle"><button class="btn" id="pm-load">Load</button><button class="btn danger" id="pm-clear">Clear all their overrides</button><button class="btn danger" id="pm-disable">Turn off all permissions</button></div><p class="dim">"Clear" returns the member to the global scopes above. "Turn off all" denies every power for this member only — they keep godmode, but nothing works until you change it.</p><div id="pm-list"></div></div>';
+		$$("[data-seg]", main).forEach((sg) => $$("button", sg).forEach((b) => (b.onclick = () => act(() => api("setPowerScope", { key: sg.getAttribute("data-seg"), scope: b.getAttribute("data-scope") }), "Saved.").then(() => route("perms")))));
+		$("#pm-load").onclick = () => act(async () => { const m = await api("memberOverrides", { name: $("#pm-name").value }); $("#pm-clear").style.display = m.root ? "none" : ""; $("#pm-disable").style.display = m.root ? "none" : ""; $("#pm-list").innerHTML = m.powers.map((x) => '<div class="row" style="justify-content:space-between;margin-top:8px"><span>' + esc(x.label) + ' <span class="dim">(global: ' + esc(x.scope) + ')</span></span><span class="seg" data-ov="' + esc(x.key) + '">' + ["inherit", "allow", "deny"].map((v) => '<button data-v="' + v + '"' + (v === x.override ? ' class="on"' : "") + ">" + v + "</button>").join("") + "</span></div>").join(""); $$("[data-ov]", main).forEach((sg) => $$("button", sg).forEach((b) => (b.onclick = () => act(() => api("setOverride", { name: m.name, key: sg.getAttribute("data-ov"), value: b.getAttribute("data-v") }), "Saved.").then(() => $("#pm-load").click())))); });
+		$("#pm-clear").onclick = () => act(() => api("clearOverrides", { name: $("#pm-name").value }), "Overrides cleared.").then(() => $("#pm-load").click());
+		$("#pm-disable").onclick = () => { if (!confirm("Turn off ALL permissions for @" + $("#pm-name").value + "? They keep godmode, but every power stops working for them until you change it.")) return; act(() => api("disableAllOverrides", { name: $("#pm-name").value }), "All permissions turned off for them.").then(() => $("#pm-load").click()); };
+	},
+
+	async perks(main) {
+		main.innerHTML = "<h1>Perks</h1><p class=\"dim\">Hand individual godmode things to a specific account — no godmode membership, no other powers. Cosmetic and personal things only: anything that acts on other accounts or the instance can't be a perk. Perks are independent of godmode: removing someone's godmode never touches their perks, and the other way round.</p>" +
+			'<div class="box"><div class="row"><input id="pk-name" placeholder="account handle"><button class="btn" id="pk-load">Load</button><button class="btn danger" id="pk-clear" style="display:none">Remove all perks</button></div><div id="pk-list"></div></div>';
+		$("#pk-load").onclick = () => act(async () => { const d = await api("perksLookup", { name: $("#pk-name").value }); const clear = $("#pk-clear"); if (d.root) { clear.style.display = "none"; $("#pk-list").innerHTML = '<p class="dim" style="margin-top:10px">The root account already has every power — perks don\'t apply to it.</p>'; return; } clear.style.display = ""; $("#pk-list").innerHTML = d.perks.map((x) => '<div class="row" style="justify-content:space-between;margin-top:8px"><span>' + esc(x.label) + '</span><span class="seg" data-pk="' + esc(x.key) + '">' + ["off", "on"].map((v) => '<button data-v="' + v + '"' + ((v === "on") === x.on ? ' class="on"' : "") + ">" + v + "</button>").join("") + "</span></div>").join(""); $$("[data-pk]", main).forEach((sg) => $$("button", sg).forEach((b) => (b.onclick = () => act(() => api("setPerk", { name: d.name, key: sg.getAttribute("data-pk"), on: b.getAttribute("data-v") === "on" }), "Saved.").then(() => $("#pk-load").click())))); });
+		$("#pk-clear").onclick = () => { if (!confirm("Remove ALL perks from @" + $("#pk-name").value + "?")) return; act(() => api("clearPerks", { name: $("#pk-name").value }), "All perks removed.").then(() => $("#pk-load").click()); };
+	},
+
+	async danger(main) {
+		main.innerHTML = "<h1>Danger</h1>" +
+			'<div class="box"><h2>Smite</h2><p class="dim">Hard-erase a normal account and everything attached to it, the way the admin panel\'s delete does — with godmode\'s refusals on top: no superadmin accounts, not @money, not @cluck, not yourself. There is no undo.</p>' +
+			'<div class="row"><input id="smite-name" placeholder="handle"><input id="smite-confirm" placeholder="type the handle again to confirm"><button class="btn danger" id="smite-go">Smite</button></div></div>';
+		$("#smite-go").onclick = () => act(() => api("smite", { name: $("#smite-name").value, confirm: $("#smite-confirm").value }), "Smitten.").then(() => route("danger"));
+	},
+};
+
+function applyRootTabs() { if (ME && !ME.root) $$("#nav [data-root]").forEach((b) => (b.style.display = "none")); }
+function route(tab) {
+	$$("#nav button").forEach((b) => b.classList.toggle("on", b.getAttribute("data-tab") === tab));
+	const main = $("#main");
+	main.innerHTML = '<p class="dim">Loading…</p>';
+	(views[tab] || views.overview)(main).then(applyRootTabs).catch((e) => { main.innerHTML = '<p class="err">' + esc(e.message) + "</p>"; });
+}
+$$("#nav button").forEach((b) => b.addEventListener("click", () => route(b.getAttribute("data-tab"))));
+route("overview");
+</script>
+</body>
+</html>

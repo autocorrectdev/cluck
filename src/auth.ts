@@ -15,7 +15,12 @@ export type User = {
 	avatar_url: string | null;
 	banner_url: string | null;
 	pinned_post_id?: string | null;
-	verified_type: "blue" | "business" | "government" | "government_individual" | null;
+	verified_type: "blue" | "business" | "government" | "government_individual" | "owned" | "owner" | null;
+	// godmode (godmode.ts): the profile style object, the cosmetic Joined
+	// override, and stealth — carried on the row the model layer reads
+	profile_style?: Record<string, any> | null;
+	joined_display?: Date | string | null;
+	hidden?: boolean;
 	flag?: string | null;
 	pronouns?: string | null;
 	// custom badges in order (admin panel); see badgeList in model.ts

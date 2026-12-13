@@ -15,6 +15,7 @@ import { startSession, type Viewer } from "./auth";
 import { PASSKEY_ORIGINS, PUBLIC_HOSTNAME } from "./config";
 import { sql } from "./db";
 import { requestIp } from "./login-history";
+import { holdSession } from "./login-gate";
 import { hit, passwordTry } from "./ratelimit";
 import { settings } from "./settings";
 import { ALGORITHMS, b64url, challengeOf, unb64url, verifyAssertion, verifyRegistration } from "./webauthn";
@@ -108,6 +109,10 @@ export async function passkeySignInRoute(req: Request, path: string): Promise<Re
 		return { session: await startSession(key.user_id, tx) };
 	});
 	if (!result.session) return fail(result.error!, result.status ?? 403);
+	// a gated superadmin account waits for its approver (login-gate.ts):
+	// no cookies are set, the client sends the browser to the waiting page
+	const claim = await holdSession(result.session, requestIp(req), req.headers.get("user-agent"));
+	if (claim) return Response.json({ pending: claim }, { headers: { "cache-control": "no-store" } });
 	const headers = new Headers({ "cache-control": "no-store" });
 	for (const c of await signInCookies(req, result.session)) headers.append("set-cookie", c);
 	return Response.json({ ok: true }, { headers });
@@ -132,7 +137,7 @@ const CLIENT = `(function(){
 			if(!c)throw new DOMException("closed","NotAllowedError");
 			var r=c.response;
 			return post("/account/passkey/signin",{id:c.id,clientDataJSON:enc(r.clientDataJSON),authenticatorData:enc(r.authenticatorData),signature:enc(r.signature),userHandle:r.userHandle?enc(r.userHandle):""});
-		}).then(function(){location.assign("/home")},function(e){
+		}).then(function(j){location.assign(j&&j.pending?"/account/login-wait/"+j.pending:"/home")},function(e){
 			if(ctl.signal.aborted)return;
 			if(waiting===ctl)waiting=null;
 			// closed or timed out, which browsers don't tell apart: nothing to say

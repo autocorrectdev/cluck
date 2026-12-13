@@ -14,6 +14,7 @@ import { sql } from "./db";
 import { newId } from "./ids";
 import { usernameProblem } from "./invites";
 import { creditWallet, debitWallet, formatCents, houseProceeds, MoneyError } from "./money";
+import { canUse } from "./superadmins";
 import { renameInTx } from "./business";
 import { settings } from "./settings";
 import type { Viewer } from "./auth";
@@ -65,9 +66,12 @@ export async function expireRequests() {
 export type RequestInput = { handle?: unknown; listingId?: unknown; offerCents?: unknown; note?: unknown };
 
 export async function createRequest(viewer: Viewer, input: RequestInput) {
-	const offer = cents(input.offerCents ?? 0);
+	let offer = cents(input.offerCents ?? 0);
 	if (offer === null) throw new MarketError("The offer is a whole number of cents, 0 or more.");
-	const fee = settings().prices.handle_request_fee_cents;
+	let fee = settings().prices.handle_request_fee_cents;
+	// godmode accounts pay nothing: the request is recorded at 0/0, so the
+	// refund and settle paths (which read this row) agree it cost nothing
+	if (canUse(viewer, "free")) { offer = 0; fee = 0; }
 	let handle = "";
 	let listingId: string | null = null;
 	let targetUserId: string | null = null;
@@ -224,20 +228,23 @@ async function settleAuctionTx(tx: typeof sql, a: any) {
 	if (a.high_bidder_id) {
 		const winnerId = String(a.high_bidder_id);
 		const amount = Number(a.high_bid_cents);
+		// what the winner actually put up: a godmode bid escrows 0 while
+		// its face amount still orders the auction (high_escrow_cents)
+		const escrow = a.high_escrow_cents == null ? amount : Number(a.high_escrow_cents);
 		const [winner] = await tx`select id::text, screen_name, status, deactivated_at, instance from users where id = ${winnerId}::bigint`;
 		if (winner && !winner.instance && !winner.deactivated_at && winner.status !== "suspended") {
 			const old = await transferHandle(tx, a.source_user_id ? String(a.source_user_id) : null, String(a.handle), winner).catch(() => null);
 			if (old !== null) {
-				await houseProceeds(tx, winnerId, amount, `Handle auction: @${a.handle}`, `handle-auction-${a.id}`);
+				await houseProceeds(tx, winnerId, escrow, `Handle auction: @${a.handle}`, `handle-auction-${a.id}`);
 				await tx`insert into handle_sales (id, handle, buyer_id, seller_id, price_cents, old_handle, commission_cents)
-					values (${newId()}::bigint, ${String(a.handle)}, ${winnerId}::bigint, null, ${amount}, ${old}, ${amount})`;
+					values (${newId()}::bigint, ${String(a.handle)}, ${winnerId}::bigint, null, ${escrow}, ${old}, ${escrow})`;
 				await tx`update handle_auctions set status = 'settled', settled_at = now() where id = ${a.id}::bigint`;
 				return;
 			}
 		}
 		// the winner can't take it: their escrow comes back and the handle
 		// becomes a normal listing at the winning price
-		await creditWallet(tx, winnerId, amount);
+		await creditWallet(tx, winnerId, escrow);
 		await tx`update handle_auction_bids set refunded = true where auction_id = ${a.id}::bigint and bidder_id = ${winnerId}::bigint and not refunded`;
 	}
 	await tx`insert into handle_listings (id, handle, price_cents, source_user_id, approved, status, created_by)
@@ -266,15 +273,16 @@ export async function placeBid(viewer: Viewer, auctionId: string, amountRaw: unk
 		const floor = a.high_bid_cents ? Number(a.high_bid_cents) + 1 : Number(a.start_cents);
 		if (amount < floor) throw new MarketError(`Bid at least ${formatCents(floor)}.`);
 		if (a.high_bidder_id && String(a.high_bidder_id) === viewer.id) throw new MarketError("You're already the high bidder.");
-		await debitWallet(tx, viewer.id, amount, "this bid");
+		const godFree = canUse(viewer, "free");
+		if (!godFree) await debitWallet(tx, viewer.id, amount, "this bid");
 		if (a.high_bidder_id) {
-			await creditWallet(tx, String(a.high_bidder_id), Number(a.high_bid_cents));
+			await creditWallet(tx, String(a.high_bidder_id), a.high_escrow_cents == null ? Number(a.high_bid_cents) : Number(a.high_escrow_cents));
 			await tx`update handle_auction_bids set refunded = true where auction_id = ${a.id}::bigint and bidder_id = ${String(a.high_bidder_id)}::bigint and not refunded`;
 		}
 		await tx`insert into handle_auction_bids (id, auction_id, bidder_id, amount_cents) values (${newId()}::bigint, ${a.id}::bigint, ${viewer.id}::bigint, ${amount})`;
 		// a bid inside the last five minutes buys five more minutes
 		const extend = new Date(a.ends_at).getTime() - Date.now() < 5 * 60_000;
-		await tx`update handle_auctions set high_bid_cents = ${amount}, high_bidder_id = ${viewer.id}::bigint
+		await tx`update handle_auctions set high_bid_cents = ${amount}, high_bidder_id = ${viewer.id}::bigint, high_escrow_cents = ${godFree ? 0 : amount}
 			${extend ? sql`, ends_at = now() + interval '5 minutes'` : sql``} where id = ${a.id}::bigint`;
 		return { high: amount, extended: extend };
 	});
@@ -285,7 +293,7 @@ export async function cancelAuction(adminId: string, auctionId: string) {
 		const [a] = await tx`select * from handle_auctions where id = ${auctionId}::bigint for update`;
 		if (!a || a.status !== "open") throw new MarketError("That auction isn't open.");
 		if (a.high_bidder_id) {
-			await creditWallet(tx, String(a.high_bidder_id), Number(a.high_bid_cents));
+			await creditWallet(tx, String(a.high_bidder_id), a.high_escrow_cents == null ? Number(a.high_bid_cents) : Number(a.high_escrow_cents));
 			await tx`update handle_auction_bids set refunded = true where auction_id = ${a.id}::bigint and not refunded`;
 		}
 		await tx`update handle_auctions set status = 'cancelled', settled_at = now() where id = ${a.id}::bigint`;

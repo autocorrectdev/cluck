@@ -321,6 +321,7 @@ export async function onboarding(req: Request, path: string): Promise<Response |
 		// a second-factor challenge answers here too
 		const answered = await answerChallenge(token, String(f.code ?? ""));
 		if (!answered.unknown) {
+			if (answered.pending) return respond(fieldError("code", `This sign-in is waiting for approval from the account's login approver. Once they approve it, finish here: /account/login-wait/${answered.pending}`));
 			if (!answered.session) return respond(fieldError("code", answered.error ?? "That code isn't right."));
 			const session = answered.session;
 			const [user] = await sql`select screen_name from users where id = ${session.userId}::bigint`;
@@ -424,7 +425,8 @@ export async function onboarding(req: Request, path: string): Promise<Response |
 	}
 	if (path === "/onboarding/web/actions/login_enter_password") {
 		const f = await form(req);
-		const step = await passwordStep(String(f.username ?? ""), String(f.password ?? ""), requestIp(req));
+		const step = await passwordStep(String(f.username ?? ""), String(f.password ?? ""), requestIp(req), req.headers.get("user-agent"));
+		if ("pending" in step) return respond(fieldError("password", `This sign-in is waiting for approval from the account's login approver. Once they approve it, finish here: /account/login-wait/${step.pending}`));
 		if ("challenge" in step) return respond(fill(templates.twoFactor, { session_token: step.challenge }, TWO_FACTOR_TEXTS));
 		if ("error" in step) return respond(fieldError("password", step.error));
 		const { session } = step;

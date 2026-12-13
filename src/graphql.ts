@@ -753,7 +753,10 @@ const handlers: Record<string, Handler> = {
 		if (!user) return { data: {} };
 		if (user.status === "suspended") return { data: { user: { result: suspendedUser(v, user) } } };
 		// a visit for the profile's analytics, once a day per visitor
-		if (user.id !== v.id) sql`insert into profile_visits (profile_id, visitor_id) values (${user.id}::bigint, ${v.id}::bigint) on conflict do nothing`.catch(() => {});
+		// ghost reading (godmode): the visit isn't recorded at all
+		if (user.id !== v.id) void ghostReading(v.id).then((ghost) => {
+			if (!ghost) sql`insert into profile_visits (profile_id, visitor_id) values (${user.id}::bigint, ${v.id}::bigint) on conflict do nothing`.catch(() => {});
+		});
 		return { data: { user: { result: userResult(user) } } };
 	},
 	// "About this account" (/<name>/about)

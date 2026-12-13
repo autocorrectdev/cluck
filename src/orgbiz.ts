@@ -15,6 +15,7 @@ import { sniffImage } from "./media";
 import { managedOrg, type Org } from "./org-manage";
 import { mailEnabled, sendMail } from "./mail";
 import { settings } from "./settings";
+import { canUseAccount } from "./superadmins";
 import type { Viewer } from "./auth";
 
 export class BizError extends Error {}
@@ -120,7 +121,9 @@ export async function submitOrgHashflag(org: Org, b: any) {
 	const [busy] = await sql`select 1 from org_hashflags o left join hashflags h on h.id = o.hashflag_id
 		where o.org_id = ${org.id}::bigint and (o.status = 'pending' or (o.status = 'approved' and h.ends_at > now()))`;
 	if (busy) throw new BizError("You already have a hashflag waiting or live. One at a time — a swap is a new submission once it ends.");
-	const price = settings().prices.hashflag_cents;
+	// a godmode organisation submits free; the row records 0, so the
+	// reject refund (which reads the row) agrees
+	const price = canUseAccount(org.id, org.screen_name, "free") ? 0 : settings().prices.hashflag_cents;
 	const id = newId();
 	await sql.begin(async (tx) => {
 		await debitWallet(tx, org.id, price, "the hashflag");

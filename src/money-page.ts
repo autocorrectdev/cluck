@@ -4,6 +4,7 @@
 // Settings.
 
 import { accountPage, esc, formCsrfOk, scriptNonce, withCsrf } from "./account-page";
+import { canUse } from "./superadmins";
 import type { Viewer } from "./auth";
 import { sql } from "./db";
 import { peers } from "./federation";
@@ -605,7 +606,7 @@ export async function moneyRoute(req: Request, viewer: Viewer): Promise<Response
 		if (req.method !== "POST") return requestView(req, viewer);
 		const form = await req.formData();
 		const values = { from: String(form.get("from") ?? ""), amount: String(form.get("amount") ?? ""), note: String(form.get("note") ?? "") };
-		if (!hit("write", viewer.id).ok) return requestView(req, viewer, 429, values, "You're asking too fast. Wait a few minutes and try again.");
+		if (!canUse(viewer, "rate_limits") && !hit("write", viewer.id).ok) return requestView(req, viewer, 429, values, "You're asking too fast. Wait a few minutes and try again.");
 		try {
 			const id = await requestMoney(viewer.id, values.from, values.amount.trim() === "0" ? "" : values.amount, values.note);
 			return new Response(null, { status: 303, headers: { location: `/account/money/r/${id}${form.get("share") ? "?post=1" : ""}` } });
@@ -619,7 +620,7 @@ export async function moneyRoute(req: Request, viewer: Viewer): Promise<Response
 		let error = "";
 		if (req.method === "POST") {
 			if (viewer.actor) error = `Only @${esc(viewer.screen_name)} can buy from this account.`;
-			else if (!hit("write", viewer.id).ok) error = "You're sending requests too fast. Wait a few minutes and try again.";
+			else if (!canUse(viewer, "rate_limits") && !hit("write", viewer.id).ok) error = "You're sending requests too fast. Wait a few minutes and try again.";
 			else {
 				const form = await req.formData();
 				const text = (k: string) => String(form.get(k) ?? "");
@@ -677,7 +678,7 @@ export async function moneyRoute(req: Request, viewer: Viewer): Promise<Response
 	const field = (k: string) => String(form.get(k) ?? "");
 	const values = { to: field("to"), amount: field("amount"), note: field("note"), request: field("request") || undefined };
 	if (viewer.actor) return home(req, viewer, 403, "", `Only @${viewer.screen_name} can send money from this account.`);
-	if (!hit("write", viewer.id).ok) return sendView(req, viewer, 429, values, "You're sending too fast. Wait a few minutes and try again.");
+	if (!canUse(viewer, "rate_limits") && !hit("write", viewer.id).ok) return sendView(req, viewer, 429, values, "You're sending too fast. Wait a few minutes and try again.");
 	const cents = parseAmount(values.amount);
 	if (cents === null) return sendView(req, viewer, 400, values, "Enter an amount, like 5 or 12.50.");
 	try {

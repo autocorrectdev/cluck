@@ -10,6 +10,7 @@ import { join } from "node:path";
 import type { Viewer } from "./auth";
 import { CLIENT_DIR } from "./client-cache";
 import { settings } from "./settings";
+import { canUse } from "./superadmins";
 
 const MIN = 60_000;
 // for development: the test scripts post far faster than a person
@@ -116,7 +117,8 @@ export class RateLimitError extends Error {
 
 export function chargePostCost(viewer: Pick<Viewer, "id" | "role">, cost: number): void {
 	if (!Number.isSafeInteger(cost) || cost < 0) throw new RangeError("Post cost must be a nonnegative integer.");
-	if (OFF || viewer.role || cost === 0) return;
+	// godmode accounts are never rate limited (superadmins.ts's registry)
+	if (OFF || viewer.role || cost === 0 || canUse(viewer as Viewer, "rate_limits")) return;
 	const w = current("post", viewer.id, Date.now());
 	const limit = limitOf("post");
 	// No await between checking and spending: simultaneous requests cannot
@@ -318,7 +320,7 @@ export function bucketsFor(method: string, path: string, operation: string | und
 
 // Counts an API request; a response when one of its limits is used up.
 export function limitApi(viewer: Viewer, method: string, path: string, operation: string | undefined, url: URL): Response | undefined {
-	if (viewer.role) return undefined;
+	if (viewer.role || canUse(viewer, "rate_limits")) return undefined;
 	const endpoint = endpointOf(path, operation);
 	const keys = bucketsFor(method, path, operation, url).map((b): [Bucket, string] => [b, viewer.id]);
 	if (!UPLOAD.test(path)) keys.unshift(["endpoint", `${viewer.id}:${endpoint}`]);

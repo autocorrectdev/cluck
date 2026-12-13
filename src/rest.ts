@@ -1,6 +1,7 @@
 // The few REST endpoints the client still uses next to GraphQL.
 
 import { recordError } from "./errors";
+import { isLocalSuperadminViewer } from "./superadmins";
 import { dougVideo } from "./doug";
 import { addResponse } from "./grok";
 import { blockedNameIn, blockedWordIn, forbiddenText, suspendForName } from "./names";
@@ -127,7 +128,9 @@ async function profileRoute(path: string, viewer: Viewer, req: Request): Promise
 // /me). Keys are the web form's: name, description, location, url. Every
 // field is checked before any is saved; the message is for the person.
 export async function updateProfileText(viewer: Viewer, f: Record<string, string>): Promise<string | null> {
-	const limits: Record<string, [string, number]> = { name: ["name", NAME_MAX], description: ["bio", 160], location: ["location", 30], url: ["website", 100] };
+	// godmode accounts write profiles without the length limits
+	const noLimits = isLocalSuperadminViewer(viewer);
+	const limits: Record<string, [string, number]> = { name: ["name", NAME_MAX], description: ["bio", noLimits ? 100_000 : 160], location: ["location", noLimits ? 100_000 : 30], url: ["website", noLimits ? 100_000 : 100] };
 	const changes: Record<string, string> = {};
 	for (const [field, [column, max]] of Object.entries(limits)) {
 		if (!(field in f)) continue;

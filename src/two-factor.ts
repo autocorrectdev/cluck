@@ -8,6 +8,7 @@ import { requestIp } from "./login-history";
 import { settings } from "./settings";
 import { matchingStep, newSecret, otpauthUrl } from "./totp";
 import { startSession, type Session, type Viewer } from "./auth";
+import { holdSession } from "./login-gate";
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 
@@ -70,7 +71,7 @@ export async function startChallenge(screenName: string, password: string): Prom
 	return made ? token : undefined;
 }
 
-export async function answerChallenge(token: string, code: string): Promise<{ userId?: string; session?: Session; error?: string; unknown?: boolean }> {
+export async function answerChallenge(token: string, code: string): Promise<{ userId?: string; session?: Session; pending?: string; error?: string; unknown?: boolean }> {
 	if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(token)) return { unknown: true };
 	// Reserve an attempt before checking the code, including parallel guesses.
 	const [c] = await sql`update login_challenges set attempts = attempts + 1
@@ -85,7 +86,7 @@ export async function answerChallenge(token: string, code: string): Promise<{ us
 	if (!(await codeAccepted(c.user_id, code))) {
 		return { error: "That code isn't right. Check your authenticator app and try again." };
 	}
-	return sql.begin(async (tx) => {
+	const done = await sql.begin(async (tx) => {
 		// Always lock the account before the challenge, matching password changes.
 		// They revoke challenges and sessions under this same account lock.
 		const [u] = await tx`select status, totp_enabled, deactivated_at,
@@ -100,7 +101,15 @@ export async function answerChallenge(token: string, code: string): Promise<{ us
 		const session = await startSession(c.user_id, tx);
 		return { userId: c.user_id, session };
 	});
+	// a gated account's proven second factor waits for its approver like
+	// a password does (login-gate.ts): the session is held, not handed out
+	if (done.session) {
+		const claim = await holdSession(done.session, null, null);
+		if (claim) return { pending: claim };
+	}
+	return done;
 }
+
 
 const page = (req: Request, viewer: Viewer, body: string) => accountPage({ req, viewer, title: "Two-factor authentication", body: withCsrf(body, viewer) });
 

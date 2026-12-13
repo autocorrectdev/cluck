@@ -158,12 +158,42 @@ const DEFAULTS = {
 	// Every flow reads its price when it starts and keeps that amount on its
 	// own row, so changing a price never moves money already in flight.
 	prices: { hashflag_cents: 2500, ads_cpm_cents: 500, handle_request_fee_cents: 0, handle_sale_commission_pct: 0 },
+	// godmode (superadmins.ts, godmode.ts): the accounts the root superadmin
+	// has granted superadmin to, the invitations still open, each superadmin
+	// account's chosen login approver (no entry: that account's logins aren't
+	// gated), the login gate's master switch, the angel badge every godmode
+	// account wears, the instance Spotlight, and when each account last
+	// broadcast. The root entry itself is code-level in superadmins.ts and is
+	// never stored here, so it can never be removed. approvers ships with the
+	// root's approver preset to @cluck, at the owner's word; the root can
+	// change it like any other superadmin changes theirs.
+	superadmins: {
+		granted: [] as string[],
+		invites: {} as Record<string, { by: string; at: string; status: "pending" | "declined"; shown: boolean }>,
+		approvers: { a: "cluck" } as Record<string, string>,
+		login_gate: true,
+		badge: { icon: "wing", label: "Godmode", color: "#e2b719", image_data: "", image_mime: "" },
+		spotlight: null as null | { post_id: string; by: string; at: string; text: string },
+		broadcasts: {} as Record<string, string>,
+		removals: [] as { name: string; by: string; at: string }[],
+		// godmode power scopes and per-member overrides (superadmins.ts's
+		// registry): scopes maps a power key to members|root|off (absent =
+		// the shipped default); overrides maps a user id to per-key
+		// allow|deny the root set for that one member
+		scopes: {} as Record<string, string>,
+		overrides: {} as Record<string, Record<string, string>>,
+	},
 	// client-choice.ts: which web client people get when the instance serves more
 	// than one ("" for the CLIENT_DIR build), and whether each person may pick
 	clients: { default: process.env.DEFAULT_CLIENT ?? "", user_choice: process.env.CLIENT_CHOICE !== "off" },
 	// the client's own feature switches, set by an admin (Admin > Feature
 	// switches); they win over the build's values and Xitter's own (shell.ts)
 	switch_overrides: {} as Record<string, unknown>,
+	// godmode wave 3: the instance mood banner + accent tint (root-set);
+	// empty is stock behaviour. (Maintenance is the operations switch
+	// above — godmode drives that one, it doesn't keep a second flag.)
+	user_perks: {} as Record<string, string[]>,
+	mood: { text: "", link: "", accent: "" },
 	// staff-permissions.ts: what moderators and support may do, where an admin
 	// changed it from the defaults (Admin > Staff permissions)
 	staff_permissions: { moderator: {} as Record<string, boolean>, support: {} as Record<string, boolean> },

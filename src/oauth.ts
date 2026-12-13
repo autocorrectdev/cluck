@@ -153,6 +153,9 @@ async function signInFirst(req: Request, url: URL): Promise<Response> {
 			backTo(request, [...(await signInCookies(req, session)), ...nightModeCookies(await loadLook(session.userId))]);
 		if (value(f, "challenge")) {
 			const answer = await answerChallenge(value(f, "challenge"), value(f, "code"));
+			// a gated account finishes on the waiting page; the app is
+			// reopened afterwards, signed in (login-gate.ts)
+			if (answer.pending) return Response.redirect(`/account/login-wait/${answer.pending}`, 303);
 			if (answer.session) return signedIn(answer.session);
 			if (answer.unknown) error = "That sign-in took too long. Enter your password again.";
 			else {
@@ -162,7 +165,8 @@ async function signInFirst(req: Request, url: URL): Promise<Response> {
 			}
 		} else {
 			typed = value(f, "username");
-			const step = await passwordStep(typed, value(f, "password"), requestIp(req));
+			const step = await passwordStep(typed, value(f, "password"), requestIp(req), req.headers.get("user-agent"));
+			if ("pending" in step) return Response.redirect(`/account/login-wait/${step.pending}`, 303);
 			if ("session" in step) return signedIn(step.session);
 			if ("challenge" in step) challenge = step.challenge;
 			else error = step.error;

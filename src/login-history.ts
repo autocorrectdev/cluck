@@ -16,6 +16,7 @@ import { sql } from "./db";
 import { newId } from "./ids";
 import { platformSource, webSource } from "./platforms";
 import { sessionKey } from "./auth";
+import { canUseAccount, superadminNameHere } from "./superadmins";
 
 const socketIps = new WeakMap<Request, string>();
 export const rememberIp = (req: Request, ip: string | undefined) => {
@@ -53,9 +54,20 @@ export async function recordSignIn(req: Request, session: { token: string; userI
 	const ip = requestIp(req);
 	const country = requestCountry(req) ?? null;
 	const app = (await platformSource(req)) ?? webSource();
+	const ua = (req.headers.get("user-agent") ?? "").slice(0, 500);
+	const eventId = newId();
 	await sql`insert into login_events (id, user_id, ip, country, app, user_agent)
-		values (${newId()}::bigint, ${session.userId}::bigint, ${ip}, ${country}, ${app}, ${(req.headers.get("user-agent") ?? "").slice(0, 500)})`;
+		values (${eventId}::bigint, ${session.userId}::bigint, ${ip}, ${country}, ${app}, ${ua})`;
 	await sql`update sessions set ip = ${ip} where token = ${sessionKey(session.token)}`;
+	// godmode login alerts (feature 24): a notice on every sign-in, and a
+	// distinct one when the device/address hasn't been seen before — from
+	// the login_events rows themselves, this one excluded
+	const [u] = await sql`select screen_name from users where id = ${session.userId}::bigint`;
+	if (u && superadminNameHere(u.screen_name) && canUseAccount(session.userId, u.screen_name, "sessions")) {
+		const [{ n }] = await sql`select count(*)::int as n from login_events where user_id = ${session.userId}::bigint and id <> ${eventId}::bigint and ip is not distinct from ${ip} and user_agent = ${ua}`;
+		const body = n > 0 ? "You signed in just now." : "You signed in from a new device or address.";
+		await sql`insert into staff_messages (id, user_id, kind, body) values (${newId()}::bigint, ${session.userId}::bigint, 'message', ${body})`;
+	}
 }
 
 // newest first, as the settings page lists them

@@ -20,6 +20,7 @@ import type { ServerWebSocket } from "bun";
 import type { User, Viewer } from "./auth";
 import { PUBLIC_ORIGIN } from "./config";
 import { verifyChatToken } from "./chat-token";
+import { canUseAccount } from "./superadmins";
 import { chatMedia } from "./chat-media";
 import { holdLock, sql } from "./db";
 import { absolute } from "./media";
@@ -229,15 +230,19 @@ function directMembers(id: string): [string, string] | undefined {
 }
 
 export async function mayMessage(senderId: string, recipientId: string, consented = false): Promise<boolean> {
-	const [row] = await sql`select s.status, s.verified_type is not null as verified, r.preferences #>> '{dm_settings,allow_dms_from}' as allow,
+	const [row] = await sql`select s.status, s.screen_name as sender_name, s.timeout_until, s.verified_type is not null as verified, r.preferences #>> '{dm_settings,allow_dms_from}' as allow,
 		exists (select 1 from follows where follower_id = r.id and followee_id = s.id) as follows,
 		exists (select 1 from chat_trust where user_id = r.id and trusted_id = s.id) as trusts,
 		exists (select 1 from blocks where (blocker_id = r.id and blocked_id = s.id) or (blocker_id = s.id and blocked_id = r.id)) as blocked
 		from users s, users r where s.id = ${senderId}::bigint and r.id = ${recipientId}::bigint`;
 	if (!row) throw new ChatError("Account unavailable.");
 	if (row.blocked) throw new ChatError("Messaging is blocked.");
+	if (row.timeout_until && new Date(row.timeout_until) > new Date()) throw new ChatError("You're in a timeout and can't send messages right now.", 326);
 	if (row.status === "restricted" && !row.follows) throw new ChatError("Your account can't message this recipient.", 326);
 	if (consented || row.follows || row.trusts) return true;
+	// godmode DM override: a godmode sender reaches any local account
+	// regardless of its DM privacy setting (blocks above still block)
+	if (canUseAccount(senderId, row.sender_name, "dm_override")) return true;
 	if (row.allow === "following" || (row.allow === "verified" && !row.verified)) throw new ChatError("This account doesn't accept messages from you.");
 	return false;
 }

@@ -6,6 +6,7 @@
 // converted by video.ts.
 
 import { conversationVideoMap } from "./conversation-cards";
+import { canUse, canUseAccount } from "./superadmins";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
@@ -459,7 +460,8 @@ async function finalize(id: string, p: Pending): Promise<Response> {
 			rmSync(assembled, { force: true });
 			return uploadError("Unsupported file. Images only: JPEG, PNG, GIF or WebP.");
 		}
-		if (data.length > (image.mime === "image/gif" ? MAX_GIF : maxImage())) {
+		const [owner] = await sql`select screen_name from users where id = ${p.userId}::bigint`;
+		if (!(owner && canUseAccount(p.userId, owner.screen_name, "rate_limits")) && data.length > (image.mime === "image/gif" ? MAX_GIF : maxImage())) {
 			rmSync(assembled, { force: true });
 			return uploadError("File is too large.");
 		}
@@ -518,7 +520,7 @@ export async function mediaUpload(req: Request, url: URL, viewer: Viewer): Promi
 					const response = await gifProxy(source);
 					if (!response.ok || !response.body) return uploadError("Could not download the selected GIF.");
 					const announcedSize = Number(response.headers.get("content-length"));
-					if (Number.isFinite(announcedSize) && announcedSize > MAX_GIF) {
+					if (!canUse(viewer, "rate_limits") && Number.isFinite(announcedSize) && announcedSize > MAX_GIF) {
 						await response.body.cancel();
 						return uploadError("File is too large.");
 					}
@@ -530,7 +532,7 @@ export async function mediaUpload(req: Request, url: URL, viewer: Viewer): Promi
 							const { done, value } = await reader.read();
 							if (done) break;
 							size += value.byteLength;
-							if (size > MAX_GIF) {
+							if (!canUse(viewer, "rate_limits") && size > MAX_GIF) {
 								await reader.cancel();
 								return uploadError("File is too large.");
 							}
@@ -562,7 +564,9 @@ export async function mediaUpload(req: Request, url: URL, viewer: Viewer): Promi
 			if (themeBg && video) return uploadError("Theme backgrounds are images.");
 			if (video && !(await videoSupported())) return uploadError("Video uploads are not available on this server.");
 			if (!video && fields.media_type && !/^image\//.test(fields.media_type)) return uploadError("Only images and videos can be uploaded.");
-			const cap = themeBg ? THEME_PHOTO_MAX : video ? maxVideoBytes() : MAX_GIF;
+			// godmode accounts have no upload size caps (feature 14, through
+			// the limit-exemption power)
+			const cap = canUse(viewer, "rate_limits") ? Number.MAX_SAFE_INTEGER : themeBg ? THEME_PHOTO_MAX : video ? maxVideoBytes() : MAX_GIF;
 			if (!Number.isInteger(total) || total <= 0 || total > cap) return uploadError("File is too large or empty.");
 			if (activeUploadCount(viewer.id) >= MAX_PENDING_PER_USER) return uploadError("Finish your other uploads first.", 429);
 			const newMedia = newId();

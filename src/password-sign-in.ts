@@ -5,6 +5,7 @@
 
 import { login } from "./auth";
 import { sql } from "./db";
+import { holdSession } from "./login-gate";
 import { passwordTry } from "./ratelimit";
 import { startChallenge } from "./two-factor";
 
@@ -20,7 +21,7 @@ export async function byEmail(typed: string): Promise<string | undefined> {
 	return owner && owner.status !== "suspended" ? owner.screen_name : undefined;
 }
 
-export async function passwordStep(typed: string, password: string, from: string | null): Promise<{ session: Session } | { challenge: string } | { error: string }> {
+export async function passwordStep(typed: string, password: string, from: string | null, userAgent: string | null = null): Promise<{ session: Session } | { challenge: string } | { pending: string } | { error: string }> {
 	typed = typed.trim().replace(/^@/, "");
 	const username = (await byEmail(typed)) ?? typed;
 	// guessing one account's password from many addresses still runs out;
@@ -36,5 +37,9 @@ export async function passwordStep(typed: string, password: string, from: string
 	const session = username && password ? await login(username, password) : undefined;
 	if (!session) return { error: "Wrong username or password." };
 	refund();
+	// a gated superadmin account doesn't get this session: it waits for its
+	// approver instead (login-gate.ts)
+	const claim = await holdSession(session, from, userAgent);
+	if (claim) return { pending: claim };
 	return { session };
 }

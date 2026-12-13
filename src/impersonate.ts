@@ -4,13 +4,28 @@ import { SECURE, SESSION_COOKIE, type Viewer, parseCookies, sessionCookies, sess
 import { sql } from "./db";
 import { INSTANCE_ID } from "./federation";
 import { reauthenticate } from "./superadmin";
-import { superadminOf } from "./superadmins";
+import { isRootViewer, superadminOf } from "./superadmins";
 
 const MINUTES = 60;
 const RETURN_COOKIE = `${SECURE ? "__Host-" : ""}xitter_impersonating`;
-const tickets = new Map<string, { actorId: string; token: string; csrf: string; userId: string; until: number }>();
+const tickets = new Map<string, { actorId: string; token: string; csrf: string; userId: string; until: number; minutes: number }>();
 
-const localSuperadmin = (a: Viewer) => !a.instance && !a.superadmin && a.role === "admin" && !!superadminOf(INSTANCE_ID, a.screen_name, a.id);
+// signing in as someone is the root account's alone (cole, Dec 13): granted
+// superadmins never get it, whatever their role
+const localSuperadmin = (a: Viewer) => isRootViewer(a);
+
+// mint an impersonation session and the one-use ticket that swaps the
+// actor's cookies for it; shared by the admin action and the godmode
+// portal's Open-as for managed accounts (which passes a long sitting)
+export async function startImpersonation(actorId: string, targetId: string, minutes: number): Promise<string> {
+	const token = randomBytes(20).toString("hex"), csrf = randomBytes(32).toString("hex");
+	await sql`insert into sessions (token, user_id, csrf, impersonator_id, expires_at)
+			values (${sessionKey(token)}, ${targetId}::bigint, ${csrf}, ${actorId}::bigint, now() + make_interval(mins => ${minutes}))`;
+	const ticket = randomBytes(24).toString("hex");
+	for (const [k, t] of tickets) if (t.until < Date.now()) tickets.delete(k);
+	tickets.set(ticket, { actorId, token, csrf, userId: targetId, until: Date.now() + 60_000, minutes });
+	return `/account/impersonate/${ticket}`;
+}
 
 export const impersonateActions: Record<string, Action> = {
 	impersonate: {
@@ -27,14 +42,9 @@ export const impersonateActions: Record<string, Action> = {
 			const [me] = await sql`select id::text, password_hash, totp_enabled from users where id = ${a.id}::bigint`;
 			const refused = await reauthenticate(me, b.password, b.code);
 			if (refused) throw new AdminError(refused, 403);
-			const token = randomBytes(20).toString("hex"), csrf = randomBytes(32).toString("hex");
-			await sql`insert into sessions (token, user_id, csrf, impersonator_id, expires_at)
-				values (${sessionKey(token)}, ${id}::bigint, ${csrf}, ${a.id}::bigint, now() + make_interval(mins => ${MINUTES}))`;
-			const ticket = randomBytes(24).toString("hex");
-			for (const [k, t] of tickets) if (t.until < Date.now()) tickets.delete(k);
-			tickets.set(ticket, { actorId: a.id, token, csrf, userId: id, until: Date.now() + 60_000 });
+			const url = await startImpersonation(a.id, id, MINUTES);
 			await audit(a, "impersonate", id, { reason: String(b.reason ?? "").slice(0, 500) || undefined, minutes: MINUTES });
-			return { url: `/account/impersonate/${ticket}` };
+			return { url };
 		},
 	},
 };
@@ -61,6 +71,6 @@ export async function impersonateRoute(req: Request, path: string, viewer: Viewe
 	if (!t || t.until < Date.now() || !viewer || viewer.id !== t.actorId || viewer.impersonator || !own) return new Response("That link has expired.", { status: 403 });
 	const headers = new Headers({ location: "/home" });
 	for (const c of sessionCookies({ token: t.token, csrf: t.csrf, userId: t.userId })) headers.append("set-cookie", c);
-	headers.append("set-cookie", `${RETURN_COOKIE}=${own}; Path=/; Max-Age=${MINUTES * 60}; HttpOnly; SameSite=Lax${SECURE}`);
+	headers.append("set-cookie", `${RETURN_COOKIE}=${own}; Path=/; Max-Age=${t.minutes * 60}; HttpOnly; SameSite=Lax${SECURE}`);
 	return new Response(null, { status: 303, headers });
 }

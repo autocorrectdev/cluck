@@ -520,6 +520,7 @@ const PAGES = {
 	client: { icon: "system_update", title: "Client", needs: "admin" },
 	update: { icon: "upgrade", title: "Server update", needs: "admin" },
 	audit: { icon: "history", title: "Audit log" },
+	superadmins: { icon: "auto_awesome", title: "Superadmins", needs: "superadmins" },
 };
 
 const GROUPS = [
@@ -528,7 +529,7 @@ const GROUPS = [
 	["People", ["users", "orgs", "invites", "badges", "handles"]],
 	["Content", ["stickers", "hashflags", "topics", "cards"]],
 	["Instance", ["settings-account", "settings-limits", "settings-community", "settings-safety", "settings-discovery", "settings-branding", "switches", "money", "email", "apps", "oauth", "federation"]],
-	["Staff and system", ["permissions", "security", "audit", "errors", "backups", "client", "update", "tickets", "cluck-updates"]],
+	["Staff and system", ["permissions", "security", "audit", "errors", "backups", "client", "update", "tickets", "cluck-updates", "superadmins"]],
 ];
 function openGroup(g, on) {
 	g.classList.toggle("open", on);
@@ -663,6 +664,21 @@ const RENDER = {
 			[["Up for", duration(h.uptime)], ["Memory", (h.memory / 1048576).toFixed(0) + " MB"], ["Database", (Number(h.database.bytes) / 1048576).toFixed(1) + " MB"],
 				["Database answers in", h.database.latency_ms + " ms"], ["Bun", h.runtime], ["Client build", h.client_build ? h.client_build.slice(0, 7) : "none"]]
 				.map(([k, v]) => '<div class="card"><span>' + esc(k) + "</span><b>" + esc(v) + "</b></div>").join("") + "</div>";
+	},
+
+	async superadmins(main) {
+		if (!me.godmode) { main.innerHTML = "<h1>Superadmins</h1><p class=\"dim\">Superadmin accounts only. The full controls live in the <b>Godmode Portal</b>.</p>"; return; }
+		const d = await api("superadmins");
+		const appr = await api("loginApprovals").catch(() => ({ pending: [] }));
+		main.innerHTML = "<h1>Superadmins</h1>" +
+			'<p class="dim">The short version — membership, the badge, permissions and everything else live in the <a href="/godmode">Godmode Portal</a>. Membership belongs to the root account alone.</p>' +
+			'<div class="box"><p><b>@' + esc(d.root) + '</b> <span class="pill gold">root</span> — code-level, can never be removed.</p>' +
+			d.granted.map((g) => '<p><b>@' + esc(g.name) + '</b> — granted · login approver: ' + (g.approver ? "@" + esc(g.approver) : "none (logins not gated)") + "</p>").join("") +
+			(d.invites.length ? "<h2>Invitations</h2>" + d.invites.map((i) => '<p>@' + esc(i.name) + " — " + esc(i.status) + ", invited by @" + esc(i.by) + "</p>").join("") : "") +
+			'<p class="dim small">Login gate master switch: ' + (d.login_gate ? "on" : "off") + ".</p></div>" +
+			(appr.pending.length ? '<div class="box"><h2>Logins waiting on you</h2>' + appr.pending.map((r) => '<p><b>@' + esc(r.screen_name) + "</b> is signing in — " + esc(when(r.created_at)) + ' <button class="btn primary" data-appr="' + esc(r.id) + '">Approve</button> <button class="btn danger" data-deny="' + esc(r.id) + '">Deny</button></p>').join("") + "</div>" : "");
+		main.querySelectorAll("[data-appr]").forEach((b) => b.onclick = () => act(() => api("decideLoginApproval", { id: b.dataset.appr, approve: true }), "Approved").then(route));
+		main.querySelectorAll("[data-deny]").forEach((b) => b.onclick = () => act(() => api("decideLoginApproval", { id: b.dataset.deny, approve: false }), "Denied").then(route));
 	},
 
 	async client(main) {
@@ -2538,7 +2554,7 @@ async function renderUser(main, id) {
 		'<header class="user-admin-header"><a class="user-admin-back" href="#users">← Back to users</a><div class="user-admin-identity"><img class="user-admin-avatar" src="' + esc(avatar(u)) + '" alt=""><div class="user-admin-title"><h1>' + esc(u.name) + '</h1><div class="user-admin-subtitle">@' + esc(u.screen_name) + standing(u) + '</div></div><a class="btn user-admin-open" href="/' + esc(u.screen_name) + '" target="_blank" rel="noopener">Open profile</a></div>' +
 		'<div class="user-admin-facts"><span>Joined <b>' + esc(when(u.created_at)) + '</b></span><span>Last sign-in <b>' + esc(when(u.last_seen_at)) + '</b></span><span><b>' + u.posts + '</b> posts</span><span><b>' + u.followers + '</b> followers</span><span><b>' + u.sessions + '</b> active ' + (u.sessions === 1 ? 'session' : 'sessions') + '</span>' +
 		(u.invite_code ? '<span>Invite <b class="code">' + esc(u.invite_code) + '</b></span>' : u.invited_by ? '<span>Invited by <b>@' + esc(u.invited_by) + '</b></span>' : "") + (u.org ? '<span>Affiliate of <b>@' + esc(u.org) + '</b></span>' : "") +
-		(u.avatar_url ? '<span><a href="' + esc(u.avatar_url) + '" target="_blank" rel="noopener">Profile picture</a></span>' : "") + (u.banner_url ? '<span><a href="' + esc(u.banner_url) + '" target="_blank" rel="noopener">Banner</a></span>' : "") + (can("media") ? '<span><a href="#media/' + esc(u.id) + '">All media</a></span>' : "") + '</div></header>' +
+		(u.avatar_url ? '<span><a href="' + esc(u.avatar_url) + '" target="_blank" rel="noopener">Profile picture</a></span>' : "") + (u.banner_url ? '<span><a href="' + esc(u.banner_url) + '" target="_blank" rel="noopener">Banner</a></span>' : "") + (can("media") ? '<span><a href="#media/' + esc(u.id) + '">All media</a></span>' : "") + (me.godmode ? '<span><a href="/money-console">Money history</a></span><span><a href="/business">Business analytics</a></span>' : "") + '</div></header>' +
 		(u.instance ? '<div class="user-instance-note">This account lives on <b>' + esc(u.instance) + "</b>, which manages its profile, password and role. You can suspend it, hide its posts, or delete the local copy here.</div>" : "") +
 		'<div class="user-admin-grid">' +
 		// profile
@@ -2552,9 +2568,15 @@ async function renderUser(main, id) {
 		(canHere("setUserCounts") ? '<h2 style="margin-top:20px">Shown counts</h2><p class="dim small">Blank shows the real number. Only the number on the profile changes, not the lists.</p><div class="row">' +
 			["followers", "following"].map((k) => '<label class="small" style="flex:1">' + k + '<input data-count="' + k + '" type="number" min="0" value="' + ((u.count_overrides || {})[k] ?? "") + '"></label>').join("") +
 			'</div><button class="btn" id="saveCounts" style="margin-top:8px">Save counts</button>' : "") + "</div>" +
+		// godmode card: superadmin actors only; the server refuses everyone else anyway
+		(me.godmode && !u.instance ? '<div class="box"><h2>Godmode</h2><div id="godstate"><p class="dim small">Loading…</p></div>' +
+			'<div class="field"><label>Force-rename to</label><div class="row"><input id="godrename" placeholder="new handle"><button class="btn" id="godrename-go">Rename</button></div></div>' +
+			'<div class="field"><label>Timeout / shadowban</label><div class="row"><input id="godhours" type="number" min="1" value="24" style="width:80px"><input id="godreason" placeholder="reason"><button class="btn" id="godtimeout">Timeout</button><button class="btn" id="godshadow">Shadowban</button><button class="btn" id="godlift">Lift both</button></div></div>' +
+			(u.deactivated_at ? '<button class="btn" id="godresurrect">Resurrect this account</button>' : "") +
+			'<p class="dim small">Full controls: <a href="/godmode">Godmode Portal</a>.</p></div>' : "") +
 		// badges
 		'<div class="box user-card-identity"><h2>Identity and badges</h2><div class="field"><label>Verification badge</label><select id="badge"' + (can("setBadge") ? "" : " disabled") + ">" +
-		[["", "none"], ["blue", "blue"], ["business", "gold (organization)"], ["owned", "gold (cluck account)"], ["government", "grey (government organization)"], ["government_individual", "grey (government official)"]].map(([v, l]) => '<option value="' + v + '"' + ((u.verified_type ?? "") === v ? " selected" : "") + ">" + l + "</option>").join("") +
+		[["", "none"], ["blue", "blue"], ["business", "gold (organization)"], ["owned", "gold (cluck account)"], ["government", "grey (government organization)"], ["government_individual", "grey (government official)"], ["owner", "owner (godmode angel)"]].map(([v, l]) => '<option value="' + v + '"' + ((u.verified_type ?? "") === v ? " selected" : "") + ">" + l + "</option>").join("") +
 		'</select>' +
 		(u.verified_type === "business" || u.verified_type === "government" || u.affiliates ? '<label class="row" style="margin-top:8px"><input type="checkbox" id="allow-affiliates"' + (u.allow_affiliates !== false ? " checked" : "") + (canHere("setAllowAffiliates") ? "" : " disabled") + '>Can add affiliates</label><p class="dim small" style="margin:4px 0 0">Lets this organisation and its managers add affiliates from its Organisation page. Staff can still manage affiliates here.</p>' : "") +
 		'</div><div class="field"><label>Translator badge (a globe after the verification badge)</label><select id="translator"' + (canHere("setTranslator") ? "" : " disabled") + ">" +
@@ -2716,6 +2738,14 @@ async function renderUser(main, id) {
 		act(() => api("resetDecor", { id }), "Decor reset").then(again);
 	};
 	if ($("#impGo")) $("#impGo").onclick = () => act(() => api("impersonate", { id, reason: $("#impReason").value, password: $("#impPass").value, code: $("#impCode").value }).then((r) => { location.href = r.url; }));
+	if ($("#godstate")) {
+		api("userGodmodeState", { id }).then((g) => { $("#godstate").innerHTML = '<p class="dim small">' + (g.shadow_banned ? "Shadowbanned. " : "") + (g.timeout_until ? "Timed out until " + esc(when(g.timeout_until)) + (g.timeout_reason ? " (" + esc(g.timeout_reason) + ")" : "") + ". " : "") + (g.hidden ? "In stealth. " : "") + (g.managed_by ? "Managed by the root. " : "") + (!g.shadow_banned && !g.timeout_until && !g.hidden && !g.managed_by ? "No godmode states on this account." : "") + "</p>"; }).catch(() => { $("#godstate").innerHTML = ""; });
+		$("#godrename-go").onclick = () => act(() => api("forceRename", { id, screen_name: $("#godrename").value }), "Renamed").then(again);
+		$("#godtimeout").onclick = () => act(() => api("timeoutUser", { id, hours: Number($("#godhours").value), reason: $("#godreason").value }), "Timed out").then(again);
+		$("#godshadow").onclick = () => act(() => api("shadowbanUser", { id, on: true, reason: $("#godreason").value }), "Shadowbanned").then(again);
+		$("#godlift").onclick = () => act(async () => { await api("shadowbanUser", { id, on: false, reason: "" }); }, "Lifted").then(again);
+		if ($("#godresurrect")) $("#godresurrect").onclick = () => act(() => api("resurrectUser", { id }), "Resurrected").then(again);
+	}
 	if ($("#revealIps")) $("#revealIps").onclick = () => { revealIps = id; again(); };
 	if ($("#reportBlock")) $("#reportBlock").onclick = async () => {
 		const choice = u.reports_blocked ? {} : await askReportBlock(u.screen_name);
@@ -2794,6 +2824,7 @@ async function renderUser(main, id) {
 	}).join("") +
 		'<div class="end">' +
 		(me.superadmin_home ? '<button onclick="location.href=\'/federation/superadmin\'"><span class="icon">shield_person</span>Superadmin</button>' : "") +
+		(me.godmode ? '<button onclick="location.href=\'/godmode\'"><span class="icon">auto_awesome</span>Godmode Portal</button>' : "") +
 		'<button onclick="location.href=\'/home\'"><span class="icon">arrow_back</span>Back to {{instance}}</button>' +
 		'<div class="who">@' + esc(me.screen_name) + " · " + esc(me.superadmin ? "superadmin" : me.role) + "</div></div>");
 	document.querySelectorAll("nav [data-page]").forEach((b) => {

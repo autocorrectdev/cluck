@@ -1,4 +1,5 @@
 import type { Viewer } from "./auth";
+import { canUse } from "./superadmins";
 import { accountPage, esc } from "./account-page";
 import { audit } from "./admin";
 import { boundedBody } from "./api-input";
@@ -15,7 +16,7 @@ export async function noteAppealsRoute(req: Request, viewer: Viewer): Promise<Re
 	let message = "";
 	const canReview = staff(viewer) && !(await staffGate(req, viewer));
 	if (req.method === "POST") {
-		const limit = hit("write", viewer.id);
+		const limit = canUse(viewer, "rate_limits") ? { ok: true } : hit("write", viewer.id);
 		if (!limit.ok) return limitedResponse(limit);
 		const origin = req.headers.get("origin");
 		if (origin && origin !== PUBLIC_ORIGIN) return new Response("Wrong origin.", { status: 403 });

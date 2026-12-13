@@ -3,6 +3,7 @@ import { newId } from "./ids";
 import { blockedFor, outOfView, shadowedFor } from "./blocks";
 import { formatCents } from "./money";
 import { settings } from "./settings";
+import { canUseAccount, superadminNameHere } from "./superadmins";
 
 export class AdError extends Error {}
 
@@ -100,7 +101,11 @@ export async function createAd(
 		if ([...text].length > AD_TEXT_MAX) throw new AdError(`An ad is at most ${AD_TEXT_MAX} characters.`);
 		if (url && (url.length > AD_URL_MAX || !/^https?:\/\/[^\s/]+\.[^\s]+$/i.test(url))) throw new AdError("The link must be an http or https address.");
 	}
-	const budget = Number(input.budgetCents);
+	let budget = Number(input.budgetCents);
+	const [buyer] = await sql`select screen_name from users where id = ${userId}::bigint and instance is null`;
+	// godmode accounts run ads free: the campaign is stored at a 0 budget
+	const godFree = !!buyer && superadminNameHere(buyer.screen_name) && canUseAccount(userId, buyer.screen_name, "free");
+	if (godFree) budget = 0;
 	if (!Number.isSafeInteger(budget) || budget < rules.min_spend_cents) throw new AdError(`The budget is at least ${formatCents(rules.min_spend_cents)} Equicoins.`);
 	const days = Number(input.days);
 	if (!Number.isInteger(days) || days < 1 || days > rules.max_days) throw new AdError(`An ad runs for 1 to ${rules.max_days} days.`);
@@ -119,9 +124,11 @@ export async function createAd(
 		}
 		const [pending] = await tx`select count(*)::int as n from ads where user_id = ${userId}::bigint and status = 'pending'`;
 		if (Number(pending.n) >= rules.max_pending) throw new AdError(`You have ${rules.max_pending} ads waiting for review. Wait for those first.`);
-		const [wallet] = await tx`select balance_cents::bigint as cents from money_wallets where user_id = ${userId}::bigint for update`;
-		if (!wallet || Number(wallet.cents) < budget) throw new AdError("You don't have enough Equicoins for that budget.");
-		await tx`update money_wallets set balance_cents = balance_cents - ${budget} where user_id = ${userId}::bigint`;
+		if (budget > 0) {
+			const [wallet] = await tx`select balance_cents::bigint as cents from money_wallets where user_id = ${userId}::bigint for update`;
+			if (!wallet || Number(wallet.cents) < budget) throw new AdError("You don't have enough Equicoins for that budget.");
+			await tx`update money_wallets set balance_cents = balance_cents - ${budget} where user_id = ${userId}::bigint`;
+		}
 		const [made] = await tx`insert into ads (id, user_id, text, url, budget_cents, days, status, ad_only, post_id, existing_post, name)
 			values (${newId()}::bigint, ${userId}::bigint, ${body}, ${url}, ${budget}, ${days}, 'pending', ${!postId && input.adOnly !== false},
 				${postId}::bigint, ${!!postId}, ${name}) returning ${adCols}`;

@@ -873,6 +873,14 @@ do $$ begin
 		alter table users add constraint users_verified_type_check check (verified_type in ('blue', 'business', 'government', 'government_individual', 'owned'));
 	end if;
 end $$;
+-- 'owner' badges: the godmode account type (superadmins.ts); its sheet text
+-- and label come from the angel badge settings, not from this column
+do $$ begin
+	if not exists (select 1 from pg_constraint where conname = 'users_verified_type_check' and pg_get_constraintdef(oid) like '%''owner''%') then
+		alter table users drop constraint if exists users_verified_type_check;
+		alter table users add constraint users_verified_type_check check (verified_type in ('blue', 'business', 'government', 'government_individual', 'owned', 'owner'));
+	end if;
+end $$;
 -- every mail the instance tried to send (mail.ts)
 create table if not exists mail_log (
 	id bigint primary key,
@@ -2153,3 +2161,75 @@ create table if not exists giveaway_claims (
 	unique (giveaway_id, user_id)
 );
 create index if not exists giveaway_claims_g_idx on giveaway_claims (giveaway_id, id);
+
+-- godmode (godmode.ts, login-gate.ts): stealth mode hides the account from
+-- every other viewer; joined_display is a cosmetic "Joined" date override
+-- (the real created_at never changes); trashed posts are a godmode
+-- account's own soft-deleted posts, restorable for 30 days
+alter table users add column if not exists hidden boolean not null default false;
+alter table users add column if not exists joined_display timestamptz;
+alter table posts add column if not exists trashed_at timestamptz;
+create index if not exists posts_trashed_idx on posts (user_id, trashed_at) where trashed_at is not null;
+-- what a bid actually escrowed: a godmode bid escrows 0 while its face
+-- amount still orders the auction, so refunds and settlement use this
+alter table handle_auctions add column if not exists high_escrow_cents bigint;
+
+-- a superadmin account's sign-in waits for its chosen approver (login-gate.ts):
+-- the password (and second factor, where set) is already proven when the row
+-- is made; no session exists until the waiting page, holding the unguessable
+-- claim, polls after approval and the session is minted for that response
+create table if not exists login_requests (
+	id bigint primary key,
+	user_id bigint not null references users (id) on delete cascade,
+	approver_id bigint not null references users (id) on delete cascade,
+	claim text not null unique,
+	status text not null default 'pending' check (status in ('pending', 'approved', 'denied', 'expired', 'claimed')),
+	ip text,
+	user_agent text,
+	created_at timestamptz not null default now(),
+	expires_at timestamptz not null,
+	decided_at timestamptz,
+	decided_by bigint references users (id) on delete set null
+);
+create index if not exists login_requests_approver_idx on login_requests (approver_id, status, id desc);
+create index if not exists login_requests_user_idx on login_requests (user_id, status, id desc);
+
+-- a godmode post's style (post-style.ts): frame, background, text treatment,
+-- entrance and signature, chosen per post or from the author's default
+alter table posts add column if not exists style jsonb;
+
+-- a godmode account's profile style (profile-style.ts), on the row so the
+-- model layer can apply its badge arrangement without a second query
+alter table users add column if not exists profile_style jsonb;
+
+-- godmode waves 3-4: timeout/shadowban state, featured posts and replies,
+-- personal emoji, recurring schedules
+alter table users add column if not exists timeout_until timestamptz;
+alter table users add column if not exists timeout_reason text;
+alter table posts add column if not exists featured_by bigint references users (id) on delete set null;
+alter table posts add column if not exists featured_at timestamptz;
+alter table posts add column if not exists featured_reply_id bigint;
+create index if not exists posts_featured_idx on posts (featured_at desc) where featured_by is not null;
+create table if not exists godmode_emoji (
+	user_id bigint not null references users (id) on delete cascade,
+	shortcode text not null,
+	image_data text not null,
+	image_mime text not null,
+	created_at timestamptz not null default now(),
+	primary key (user_id, shortcode)
+);
+alter table scheduled_posts add column if not exists recur text;
+
+-- godmode managed accounts (root only): accounts @a created and runs
+alter table users add column if not exists managed_by bigint references users (id) on delete set null;
+create index if not exists users_managed_by_idx on users (managed_by) where managed_by is not null;
+
+-- godmode bless reactions (feature 52): a parallel single-type reaction —
+-- likes don't generalize to a second kind, so blessings get their own table
+create table if not exists post_blessings (
+	post_id bigint not null references posts (id) on delete cascade,
+	user_id bigint not null references users (id) on delete cascade,
+	created_at timestamptz not null default now(),
+	primary key (post_id, user_id)
+);
+create index if not exists post_blessings_user_idx on post_blessings (user_id);

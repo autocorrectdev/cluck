@@ -16,7 +16,8 @@ import { isReserved, usernameProblem } from "./invites";
 import { economy, formatCents, houseProceeds } from "./money";
 import { blockedNameIn, normalizeName } from "./names";
 import { managedOrg, type Org } from "./org-manage";
-import { superadminNameHere } from "./superadmins";
+import { canUse, canUseAccount, superadminNameHere } from "./superadmins";
+import { vaultedByOther } from "./godmode";
 import { settings } from "./settings";
 import { isOrganizationSql } from "./users";
 
@@ -330,7 +331,7 @@ ${notice ? `<p>${esc(notice)}</p>` : ""}${error ? `<p class="error">${esc(error)
 				const kw = field("keyword").slice(0, 100);
 				if (!kw) throw new Error("Type a word or phrase.");
 				const [{ n }] = await sql`select count(*)::int as n from radar_searches where org_id = ${org.id}::bigint`;
-				if (n >= 10) throw new Error("You have 10 saved searches already.");
+				if (n >= 10 && !canUseAccount(org.id, org.screen_name, "radar")) throw new Error("You have 10 saved searches already.");
 				await sql`insert into radar_searches (id, org_id, keyword) values (${newId()}::bigint, ${org.id}::bigint, ${kw}) on conflict (org_id, keyword) do nothing`;
 				url.searchParams.set("tab", "radar");
 				return render(await radarTab(org), "", "Search saved.");
@@ -396,8 +397,11 @@ export async function renameInTx(tx: typeof sql, user: { id: string; screen_name
 	if (wanted === user.screen_name) return undefined;
 	const problem = usernameProblem(wanted);
 	if (problem) return problem;
-	if (superadminNameHere(user.screen_name)) return "A superadmin's username can't change.";
+	// a superadmin account's own marketplace renames are allowed (its vault
+	// swaps run through here); the name it takes still can't be reserved,
+	// taken, or sitting in another godmode account's vault
 	if (isReserved(wanted)) return "That username is reserved.";
+	if (await vaultedByOther(wanted, user.id)) return "That username isn't available.";
 	if (blockedNameIn(wanted)) return "That username isn't allowed here.";
 	const [taken] = await tx`select 1 from users where lower(screen_name) = lower(${wanted}) and id <> ${user.id}::bigint`;
 	if (taken) return "That username has been taken.";
@@ -415,7 +419,7 @@ export async function buyListing(viewer: Viewer, listingId: string): Promise<str
 		if (l.only_user_id && String(l.only_user_id) !== viewer.id) throw new Error("That handle is reserved for another account.");
 		const ownHold = l.only_user_id && String(l.only_user_id) === viewer.id && l.seller_id && String(l.seller_id) === viewer.id;
 		if (!ownHold && (l.price_cents == null || !l.approved)) throw new Error("That handle isn't for sale yet. Request it instead, and an admin will look.");
-		const price = ownHold ? 0 : Number(l.price_cents ?? 0);
+		const price = ownHold || canUse(viewer, "free") ? 0 : Number(l.price_cents ?? 0);
 		const sellerId = l.seller_id ? String(l.seller_id) : null;
 		let commission = 0;
 		if (price > 0) {

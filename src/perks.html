@@ -1,0 +1,209 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Perks · {{instance}}</title>
+<style>
+	* { box-sizing: border-box; }
+	body { margin: 0; background: #000; color: #e7e9ea; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+	a { color: #e2b719; }
+	.wrap { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
+	nav { border-right: 1px solid #2f3336; padding: 20px 14px; }
+	nav .logo { font-size: 20px; font-weight: 800; background: linear-gradient(90deg, #f6c453, #fff3b0, #e2b719); -webkit-background-clip: text; background-clip: text; color: transparent; margin: 0 8px 16px; }
+	nav a { display: block; color: #e7e9ea; text-decoration: none; padding: 8px; border-radius: 8px; }
+	nav a:hover { background: #16181c; }
+	main { padding: 24px; max-width: 860px; }
+	h1 { font-size: 24px; margin: 0 0 6px; }
+	h2 { font-size: 17px; margin: 0 0 8px; }
+	.dim { color: #71767b; }
+	.box { border: 1px solid #2f3336; border-radius: 14px; padding: 16px; margin: 14px 0; background: #0a0a0b; }
+	.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+	label.row { justify-content: flex-start; }
+	input, select, textarea { background: #000; border: 1px solid #333639; color: #e7e9ea; border-radius: 8px; padding: 8px 10px; font: inherit; }
+	input[type="color"] { padding: 2px; width: 52px; height: 36px; }
+	textarea { width: 100%; min-height: 56px; }
+	.btn { background: linear-gradient(180deg, #f6c453, #e2b719); color: #1a1405; border: 0; border-radius: 999px; padding: 8px 16px; font-weight: 700; cursor: pointer; }
+	.btn.ghost { background: transparent; color: #e2b719; border: 1px solid #8a6d1f; }
+	.btn.danger { background: transparent; color: #f4212e; border: 1px solid #f4212e; }
+	.btn:disabled { opacity: .5; cursor: default; }
+	#toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #1d9bf0; color: #fff; padding: 10px 18px; border-radius: 999px; display: none; z-index: 50; }
+	#toast.err { background: #f4212e; }
+	.field { display: grid; gap: 4px; margin-top: 10px; }
+	.field span { color: #71767b; font-size: 13px; }
+	.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; }
+	@media (max-width: 720px) { .wrap { grid-template-columns: 1fr; } nav { border-right: 0; border-bottom: 1px solid #2f3336; } .grid2 { grid-template-columns: 1fr; } }
+</style>
+<div class="wrap">
+	<nav>
+		<p class="logo">Perks</p>
+		<a href="/home">← Back to {{instance}}</a>
+		<a href="/account">Account settings</a>
+	</nav>
+	<main id="main"><p class="dim">Loading…</p></main>
+</div>
+<div id="toast"></div>
+<script>
+"use strict";
+const $ = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => [...(r || document).querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const csrf = () => (document.cookie.match(/(?:^|;\s*)ct0=([^;]*)/) || [])[1] || "";
+function toast(msg, err) { const t = $("#toast"); t.textContent = msg; t.className = err ? "err" : ""; t.style.display = "block"; setTimeout(() => (t.style.display = "none"), 2600); }
+async function api(action, body) {
+	const r = await fetch("/account/perks/api/" + action, { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf() }, body: JSON.stringify(body || {}) });
+	const d = await r.json().catch(() => ({}));
+	if (!r.ok) throw new Error(d.error || "Something went wrong.");
+	return d;
+}
+async function act(fn, ok) { try { const d = await fn(); if (ok) toast(ok); return d; } catch (e) { toast(e.message, true); throw e; } }
+const sel = (id, value, options) => '<select id="' + id + '">' + options.map((o) => '<option value="' + o + '"' + (o === value ? " selected" : "") + ">" + o + "</option>").join("") + "</select>";
+const color = (id, value) => '<input type="color" id="' + id + '" value="' + esc(value || "#e2b719") + '">';
+const check = (id, on, label) => '<label class="row"><input type="checkbox" id="' + id + '"' + (on ? " checked" : "") + "> " + label + "</label>";
+const SHAPES = ["circle", "squircle", "rounded", "rectangle", "pill", "arch", "teardrop", "triangle", "diamond", "parallelogram", "pentagon", "hexagon", "octagon", "shield", "star", "starburst", "heart", "flower", "crescent"];
+let S = null;
+
+function postStyleForm(prefix, s) {
+	return '<div class="grid2">' +
+		'<div class="field"><span>Frame</span>' + sel(prefix + "frame", s.frame, ["none", "gold", "rainbow", "neon", "frosted"]) + "</div>" +
+		'<div class="field"><span>Card background</span>' + sel(prefix + "bg", s.bg, ["none", "gold", "dark", "accent"]) + "</div>" +
+		'<div class="field"><span>Text</span>' + sel(prefix + "text", s.text, ["normal", "shimmer", "serif", "mono"]) + "</div>" +
+		'<div class="field"><span>Entrance</span>' + sel(prefix + "entrance", s.entrance, ["none", "fade", "slide", "rise"]) + "</div>" +
+		'<div class="field"><span>Accent colour</span>' + color(prefix + "accent", s.accent) + "</div>" +
+		'<div class="field"><span>Signature line</span><input id="' + prefix + 'signature" value="' + esc(s.signature) + '" maxlength="500"></div>' +
+		"</div>";
+}
+function readPostStyle(prefix) {
+	return { frame: $("#" + prefix + "frame").value, bg: $("#" + prefix + "bg").value, text: $("#" + prefix + "text").value, entrance: $("#" + prefix + "entrance").value, accent: $("#" + prefix + "accent").value, signature: $("#" + prefix + "signature").value };
+}
+
+function profileForm(s, avatarOnly) {
+	const ov = (v) => (s.avatar_overlays || []).includes(v);
+	let h = "";
+	if (!avatarOnly) h += '<div class="grid2">' +
+		'<div class="field"><span>Page background</span>' + sel("pf-bg_kind", s.bg_kind, ["none", "gradient", "aurora", "image"]) + "</div>" +
+		'<div class="field"><span>Banner treatment</span>' + sel("pf-banner", s.banner, ["plain", "shine", "parallax", "overlay"]) + "</div>" +
+		'<div class="field"><span>Background from</span>' + color("pf-bg_from", s.bg_from) + "</div>" +
+		'<div class="field"><span>Background to</span>' + color("pf-bg_to", s.bg_to) + "</div>" +
+		'<div class="field"><span>Background image (for “image”)</span><input type="file" id="pf-bgfile" accept="image/png,image/gif,image/webp,image/jpeg"></div>' +
+		'<div class="field"><span>Animated banner (GIF or short looping video)</span><input type="file" id="pf-animfile" accept="image/gif,video/mp4,video/webm"></div>' +
+		'<div class="field"><span>Profile song (short audio clip)</span><input type="file" id="pf-songfile" accept="audio/*"></div>' +
+		'<div class="field"><span>Song title</span><input id="pf-song_title" value="' + esc(s.song_title || "") + '" maxlength="80"></div>' +
+		"</div>";
+	h += '<h2 style="margin-top:16px">Avatar</h2><div class="grid2">' +
+		'<div class="field"><span>Shape</span>' + sel("pf-avatar_shape", s.avatar_shape, SHAPES) + "</div>" +
+		'<div class="field"><span>Morph alternate 1</span>' + sel("pf-avatar_shape_alt1", s.avatar_shape_alt1 || "", ["", ...SHAPES]) + "</div>" +
+		'<div class="field"><span>Morph alternate 2</span>' + sel("pf-avatar_shape_alt2", s.avatar_shape_alt2 || "", ["", ...SHAPES]) + "</div>" +
+		'<div class="field"><span>Ring</span>' + sel("pf-ring_style", s.ring_style, ["none", "solid", "double", "dashed", "gradient"]) + "</div>" +
+		'<div class="field"><span>Ring colour</span>' + color("pf-ring_color", s.ring_color) + "</div>" +
+		'<div class="field"><span>Crown style</span>' + sel("pf-crown_style", s.crown_style, ["classic", "spiky", "tiara"]) + "</div>" +
+		'<div class="field"><span>Crown jewel</span>' + sel("pf-crown_jewel", s.crown_jewel, ["gem", "star", "heart", "bolt", "initial"]) + "</div>" +
+		'<div class="field"><span>Jewel colour</span>' + color("pf-crown_jewel_color", s.crown_jewel_color) + "</div>" +
+		'<div class="field"><span>Halo colour</span>' + color("pf-halo_color", s.halo_color) + "</div>" +
+		'<div class="field"><span>Wings colour</span>' + color("pf-wings_color", s.wings_color) + "</div>" +
+		"</div>" +
+		check("pf-ov-halo", ov("halo"), "Halo overlay") + check("pf-ov-wings", ov("wings"), "Wings overlay") + check("pf-ov-crown", ov("crown"), "Crown overlay") +
+		check("pf-avatar_morph", s.avatar_morph, "Shape morph") + check("pf-avatar_spin", s.avatar_spin, "Slow spin") + check("pf-avatar_hover", s.avatar_hover, "Hover pop");
+	if (!avatarOnly) h += '<h2 style="margin-top:16px">Name, bio, extras</h2><div class="grid2">' +
+		'<div class="field"><span>Name font</span>' + sel("pf-name_font", s.name_font, ["default", "serif", "mono", "condensed"]) + "</div>" +
+		'<div class="field"><span>Intro animation</span>' + sel("pf-intro", s.intro, ["none", "sweep", "reveal"]) + "</div>" +
+		'<div class="field"><span>Gradient from</span>' + color("pf-name_from", s.name_from) + "</div>" +
+		'<div class="field"><span>Gradient to</span>' + color("pf-name_to", s.name_to) + "</div>" +
+		'<div class="field"><span>Widget</span>' + sel("pf-widget_kind", s.widget_kind, ["none", "text", "age", "views"]) + "</div>" +
+		'<div class="field"><span>Widget title</span><input id="pf-widget_title" value="' + esc(s.widget_title) + '"></div>' +
+		'<div class="field"><span>Marquee line</span><input id="pf-marquee" value="' + esc(s.marquee) + '"></div>' +
+		'<div class="field"><span>Showcase post ids (up to 4, comma separated)</span><input id="pf-showcase" value="' + esc((s.showcase || []).join(", ")) + '"></div>' +
+		"</div>" +
+		'<div class="field"><span>Widget body</span><textarea id="pf-widget_body">' + esc(s.widget_body) + "</textarea></div>" +
+		check("pf-name_gradient", s.name_gradient, "Animated gradient name") + check("pf-bio_links", s.bio_links, "Accent-coloured bio links") +
+		check("pf-badges_angel", s.badges_angel, "Show the angel badge") + check("pf-badges_check", s.badges_check, "Show the godmode check") +
+		'<div class="field"><span>Badge order</span>' + sel("pf-badges_order", s.badges_order, ["angel-first", "check-first"]) + "</div>";
+	return h;
+}
+function readProfile(avatarOnly) {
+	const s = { ...(S.profile_style || {}) };
+	const overlays = [];
+	if ($("#pf-ov-halo").checked) overlays.push("halo");
+	if ($("#pf-ov-wings").checked) overlays.push("wings");
+	if ($("#pf-ov-crown").checked) overlays.push("crown");
+	Object.assign(s, {
+		avatar_shape: $("#pf-avatar_shape").value, avatar_shape_alt1: $("#pf-avatar_shape_alt1").value, avatar_shape_alt2: $("#pf-avatar_shape_alt2").value,
+		avatar_overlays: overlays, crown_style: $("#pf-crown_style").value, crown_jewel: $("#pf-crown_jewel").value, crown_jewel_color: $("#pf-crown_jewel_color").value,
+		halo_color: $("#pf-halo_color").value, wings_color: $("#pf-wings_color").value,
+		avatar_morph: $("#pf-avatar_morph").checked, avatar_spin: $("#pf-avatar_spin").checked, avatar_hover: $("#pf-avatar_hover").checked,
+		ring_style: $("#pf-ring_style").value, ring_color: $("#pf-ring_color").value,
+	});
+	if (!avatarOnly) Object.assign(s, {
+		bg_kind: $("#pf-bg_kind").value, banner: $("#pf-banner").value, bg_from: $("#pf-bg_from").value, bg_to: $("#pf-bg_to").value,
+		name_font: $("#pf-name_font").value, intro: $("#pf-intro").value, name_from: $("#pf-name_from").value, name_to: $("#pf-name_to").value,
+		widget_kind: $("#pf-widget_kind").value, widget_title: $("#pf-widget_title").value, marquee: $("#pf-marquee").value,
+		showcase: $("#pf-showcase").value.split(",").map((x) => x.trim()).filter(Boolean),
+		widget_body: $("#pf-widget_body").value, name_gradient: $("#pf-name_gradient").checked, bio_links: $("#pf-bio_links").checked,
+		badges_angel: $("#pf-badges_angel").checked, badges_check: $("#pf-badges_check").checked, badges_order: $("#pf-badges_order").value,
+		song_title: $("#pf-song_title").value,
+	});
+	delete s.bg_image_data; delete s.has_bg_image; delete s.banner_anim_data; delete s.song_data;
+	return s;
+}
+const fileB64 = (input) => new Promise((res, rej) => { const f = input.files && input.files[0]; if (!f) return res(null); const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.onerror = rej; r.readAsDataURL(f); });
+
+async function render() {
+	S = await api("state");
+	const P = new Set(S.perks);
+	const main = $("#main");
+	let h = "<h1>Your perks</h1><p class=\"dim\">These extras were given to your account by the instance owner. They are yours to use here — they don't make your account a godmode account, and they stay yours even if godmode membership changes elsewhere.</p>";
+	if (!P.size) h += '<div class="box"><p class="dim">You don\'t hold any perks right now.</p></div>';
+	if (P.has("post_style")) {
+		h += '<div class="box"><h2>Post style</h2><p class="dim">Your posts are born wearing this style.</p>' + postStyleForm("ps-", S.post_style) +
+			'<div class="row"><button class="btn" id="ps-save">Save default style</button></div>' +
+			'<h2 style="margin-top:18px">Recent posts</h2><div id="ps-posts">' + (S.posts || []).map((p) => '<div class="row" style="justify-content:space-between;border-top:1px solid #2f3336;padding-top:8px"><span>' + esc(String(p.text || "").slice(0, 90)) + '</span><span class="row"><button class="btn ghost" data-restyle="' + p.id + '">Restyle with the form above</button>' + (P.has("backdate") ? '<input type="datetime-local" id="rd-' + p.id + '"><button class="btn ghost" data-redate="' + p.id + '">Re-date</button>' : "") + "</span></div>").join("") + "</div></div>";
+	}
+	if (P.has("profile_style") || P.has("avatar_own")) {
+		const avatarOnly = !P.has("profile_style");
+		h += '<div class="box"><h2>' + (avatarOnly ? "Avatar style" : "Profile style") + "</h2>" + profileForm(S.profile_style, avatarOnly) +
+			'<div class="row"><button class="btn" id="pf-save">Save</button></div></div>';
+	}
+	if (P.has("joined")) h += '<div class="box"><h2>Joined date</h2><p class="dim">The date your profile says you joined. Your real signup date never changes.</p><div class="row"><input type="date" id="j-date" value="' + esc(S.joined_display ? String(S.joined_display).slice(0, 10) : "") + '"><button class="btn" id="j-save">Save</button><button class="btn ghost" id="j-clear">Use the real date</button></div></div>';
+	if (P.has("emoji")) h += '<div class="box"><h2>Personal emoji</h2><div id="em-list"><p class="dim">Loading…</p></div><div class="row"><input id="em-code" placeholder="shortcode"><input type="file" id="em-file" accept="image/png,image/gif,image/webp"><button class="btn" id="em-add">Add emoji</button></div></div>';
+	if (P.has("vault")) h += '<div class="box"><h2>Handle vault</h2><p class="dim">Handles reserved to you, permanently. Swapping makes the picked handle yours and puts your old one in the vault.</p><div id="v-list">' + (S.vault || []).map((x) => '<div class="row" style="justify-content:space-between"><span>@' + esc(x) + '</span><span class="row"><button class="btn ghost" data-vswap="' + esc(x) + '">Swap to it</button><button class="btn danger" data-vrel="' + esc(x) + '">Release</button></span></div>').join("") + '</div><div class="row"><input id="v-new" placeholder="handle to reserve"><button class="btn" id="v-add">Reserve</button></div></div>';
+	if (P.has("trash")) h += '<div class="box"><h2>Trash</h2><p class="dim">Posts you delete wait here for 30 days before they are really gone.</p><div id="t-list"><p class="dim">Loading…</p></div></div>';
+	if (P.has("ghost")) h += '<div class="box"><h2>Ghost reading</h2>' + check("g-on", S.ghost, "Don't count my views or profile visits") + '<div class="row"><button class="btn" id="g-save">Save</button></div></div>';
+	main.innerHTML = h;
+
+	if (P.has("post_style")) {
+		$("#ps-save").onclick = () => act(() => api("setDefaultStyle", { style: readPostStyle("ps-") }), "Saved.").then(render);
+		$$("[data-restyle]", main).forEach((b) => (b.onclick = () => act(() => api("restylePost", { post_id: b.getAttribute("data-restyle"), style: readPostStyle("ps-") }), "Restyled.")));
+	}
+	if (P.has("backdate")) $$("[data-redate]", main).forEach((b) => (b.onclick = () => act(() => api("redate", { post_id: b.getAttribute("data-redate"), at: $("#rd-" + b.getAttribute("data-redate")).value }), "Re-dated.")));
+	if (P.has("profile_style") || P.has("avatar_own")) {
+		const avatarOnly = !P.has("profile_style");
+		$("#pf-save").onclick = () => act(async () => {
+			const style = readProfile(avatarOnly);
+			if (avatarOnly) return api("setAvatarStyle", { style });
+			const body = { style };
+			const bg = await fileB64($("#pf-bgfile")); if (bg) body.bg_image_data = bg;
+			const anim = await fileB64($("#pf-animfile")); if (anim) body.banner_anim_data = anim;
+			const song = await fileB64($("#pf-songfile")); if (song) body.song_data = song;
+			return api("setProfileStyle", body);
+		}, "Saved.").then(render);
+	}
+	if (P.has("joined")) {
+		$("#j-save").onclick = () => act(() => api("setJoined", { date: $("#j-date").value }), "Saved.").then(render);
+		$("#j-clear").onclick = () => act(() => api("setJoined", { date: "" }), "Saved.").then(render);
+	}
+	if (P.has("emoji")) {
+		const load = async () => { const d = await api("emojiList"); $("#em-list").innerHTML = d.emoji.length ? d.emoji.map((e) => '<span class="row" style="display:inline-flex;margin-right:14px"><img src="' + esc(e.url) + '" width="20" height="20" alt=""> :' + esc(e.shortcode) + ': <button class="btn danger" data-emdel="' + esc(e.shortcode) + '">Remove</button></span>').join("") : '<p class="dim">None yet.</p>'; $$("[data-emdel]", main).forEach((b) => (b.onclick = () => act(() => api("emojiRemove", { shortcode: b.getAttribute("data-emdel") }), "Removed.").then(load))); };
+		load();
+		$("#em-add").onclick = () => act(async () => { const data = await fileB64($("#em-file")); if (!data) throw new Error("Pick an image."); return api("emojiAdd", { shortcode: $("#em-code").value, image_data: data }); }, "Added.").then(load);
+	}
+	if (P.has("vault")) {
+		$("#v-add").onclick = () => act(() => api("vaultReserve", { handle: $("#v-new").value }), "Reserved.").then(render);
+		$$("[data-vrel]", main).forEach((b) => (b.onclick = () => act(() => api("vaultRelease", { handle: b.getAttribute("data-vrel") }), "Released.").then(render)));
+		$$("[data-vswap]", main).forEach((b) => (b.onclick = () => { if (!confirm("Swap your handle to @" + b.getAttribute("data-vswap") + "? Your current handle goes into your vault.")) return; act(() => api("vaultSwap", { handle: b.getAttribute("data-vswap") }), "Swapped.").then(render); }));
+	}
+	if (P.has("trash")) {
+		const load = async () => { const d = await api("trash"); $("#t-list").innerHTML = d.trash.length ? d.trash.map((p) => '<div class="row" style="justify-content:space-between;border-top:1px solid #2f3336;padding-top:8px"><span>' + esc(String(p.text || "").slice(0, 90)) + '</span><span class="row"><button class="btn ghost" data-trestore="' + p.id + '">Restore</button><button class="btn danger" data-tdel="' + p.id + '">Delete forever</button></span></div>').join("") : '<p class="dim">Trash is empty.</p>'; $$("[data-trestore]", main).forEach((b) => (b.onclick = () => act(() => api("trashRestore", { id: b.getAttribute("data-trestore") }), "Restored.").then(load))); $$("[data-tdel]", main).forEach((b) => (b.onclick = () => act(() => api("trashDelete", { id: b.getAttribute("data-tdel") }), "Deleted.").then(load))); };
+		load();
+	}
+	if (P.has("ghost")) $("#g-save").onclick = () => act(() => api("setGhost", { ghost: $("#g-on").checked }), "Saved.");
+}
+render().catch((e) => { $("#main").innerHTML = '<p class="dim">' + esc(e.message) + "</p>"; });
+</script>

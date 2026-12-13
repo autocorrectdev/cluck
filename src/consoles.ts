@@ -18,6 +18,7 @@ import { businessActions } from "./business-admin";
 import { BizError, decideOrgHashflag, orgAudience, orgContent, orgHashflagState, orgImpersonation, orgOverview, orgProfile, saveOrgProfile, sendOrgSummary, submitOrgHashflag } from "./orgbiz";
 import { managedOrg } from "./org-manage";
 import { settings } from "./settings";
+import { canUseAccount } from "./superadmins";
 
 const KNOWN = [BizError, MarketError, MoneyError, GiveawayError, AdError];
 const isKnown = (e: unknown) => KNOWN.some((k) => e instanceof k);
@@ -129,7 +130,7 @@ export async function businessApi(req: Request, viewer: Viewer | null, action: s
 			const kw = String(b.keyword ?? "").trim().slice(0, 100);
 			if (!kw) throw new BizError("Type a word or phrase.");
 			const [{ n }] = await sql`select count(*)::int as n from radar_searches where org_id = ${o.id}::bigint`;
-			if (n >= 10) throw new BizError("You have 10 saved searches already.");
+			if (n >= 10 && !canUseAccount(o.id, o.screen_name, "radar")) throw new BizError("You have 10 saved searches already.");
 			const { newId } = await import("./ids");
 			await sql`insert into radar_searches (id, org_id, keyword) values (${newId()}::bigint, ${o.id}::bigint, ${kw}) on conflict (org_id, keyword) do nothing`;
 			return { ok: true };

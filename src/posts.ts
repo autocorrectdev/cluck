@@ -25,6 +25,18 @@ import { cleanText } from "./text-clean";
 import { replyControl, replyRestricted } from "./reply-controls";
 import { noteStatus } from "./note-score";
 import { circleMember, circleSeen } from "./circles";
+import { allSuperadminNames, canUseAccount, isRootName, superadminNameHere } from "./superadmins";
+import { defaultStyleOf } from "./post-style";
+import { notifyWatchers } from "./godmode";
+
+// godmode facts about an account id, for the checks below: membership and
+// the root are name-based (superadmins.ts), so one small lookup serves all
+async function godOf(userId: string, db: typeof sql = sql): Promise<{ name: string; root: boolean } | null> {
+	const [u] = await db`select screen_name from users where id = ${userId}::bigint and instance is null`;
+	if (!u || !superadminNameHere(u.screen_name)) return null;
+	return { name: u.screen_name, root: isRootName(u.screen_name) };
+}
+const godCan = (g: { name: string } | null, userId: string, key: Parameters<typeof canUseAccount>[2]) => !!g && canUseAccount(userId, g.name, key);
 
 const NO_LIMIT = "9223372036854775807";
 
@@ -53,9 +65,12 @@ const select = (viewerId: string) => sql`
 		p.notice, p.circle_owner_id::text as circle_owner_id, (select c.screen_name from users c where c.id = p.circle_owner_id) as circle_owner,
 		exists (select 1 from likes x where x.post_id = p.id and x.user_id = ${viewerId}::bigint) as liked,
 		exists (select 1 from reposts x where x.post_id = p.id and x.user_id = ${viewerId}::bigint) as reposted,
-		exists (select 1 from bookmarks x where x.post_id = p.id and x.user_id = ${viewerId}::bigint) as bookmarked
+		exists (select 1 from bookmarks x where x.post_id = p.id and x.user_id = ${viewerId}::bigint) as bookmarked,
+		(select count(*)::int from post_blessings x where x.post_id = p.id) as bless_count,
+		exists (select 1 from post_blessings x where x.post_id = p.id and x.user_id = ${viewerId}::bigint) as blessed,
+		p.style, p.featured_by::text as featured_by, p.featured_at, p.featured_reply_id::text as featured_reply_id
 	from posts p
-	join users u on u.id = p.user_id and (not p.hidden or ${staffViewer(viewerId)}) and ${circleSeen(viewerId)}
+	join users u on u.id = p.user_id and p.trashed_at is null and (not p.hidden or ${staffViewer(viewerId)}) and ${circleSeen(viewerId)}
 		and u.id not in ${protectedFor(viewerId)} and u.id not in ${suspendedFor(viewerId)}
 		and u.id not in (select blocker_id from blocks where blocked_id = ${viewerId}::bigint)
 		and ${protectedThreadSeen(viewerId)}
@@ -79,6 +94,12 @@ function toRow(r: any): PostRow {
 		conversationCard: r.conversation_card,
 		conversationCardPostId: r.conversation_card_post_id,
 		place_id: r.place_id,
+		style: r.style ?? null,
+		bless_count: r.bless_count ?? 0,
+		blessed: !!r.blessed,
+		featured_by: r.featured_by ?? null,
+		featured_at: r.featured_at ?? null,
+		featured_reply_id: r.featured_reply_id ?? null,
 		edit_count: r.edit_count,
 		view_count: r.view_count,
 		notice: r.notice ?? null,
@@ -203,6 +224,7 @@ export async function postsByIds(viewerId: string, ids: string[], quotes = true,
 	const posts = await hydrate(viewerId, rows.map(toRow), quotes);
 	// being shown a post counts once per viewer; nobody waits for it
 	const seen = posts.filter((p) => p.author.id !== viewerId).map((p) => p.id);
+	if (seen.length && opts.views !== false && (await ghostSkip(viewerId))) seen.length = 0;
 	if (seen.length && opts.views !== false)
 		void sql`insert into post_views (post_id, user_id) select x, ${viewerId}::bigint from unnest(${sql.array(seen, "INT8")}::bigint[]) x on conflict do nothing`.catch(() => {});
 	const out = new Map(posts.map((p) => [p.id, p]));
@@ -218,6 +240,14 @@ export async function postsByIds(viewerId: string, ids: string[], quotes = true,
 	return out;
 }
 
+// ghost reading (godmode.ts): the viewer's post views aren't recorded
+async function ghostSkip(viewerId: string): Promise<boolean> {
+	const g = await godOf(viewerId);
+	if (!godCan(g, viewerId, "ghost")) return false;
+	const [u] = await sql`select preferences->>'godmode_ghost' as ghost from users where id = ${viewerId}::bigint`;
+	return u?.ghost !== "false";
+}
+
 const EDIT_WINDOW_MS = 60 * 60 * 1000;
 export const MAX_EDITS = 5;
 
@@ -225,6 +255,7 @@ export const MAX_EDITS = 5;
 // id and what it said before goes to post_versions.
 // the author's limit goes by their badge (textlen.ts, Admin > Settings)
 export async function checkLength(userId: string, text: string, db: typeof sql = sql) {
+	if (await godOf(userId, db)) return;
 	const [u] = await db`select verified_type from users where id = ${userId}::bigint`;
 	const limit = postLimitFor(u?.verified_type);
 	if (weightedLength(text) > limit) throw new PostError(`Posts are limited to ${limit.toLocaleString("en-US")} characters.`, 186);
@@ -261,17 +292,21 @@ export async function editPost(userId: string, postId: string, input: string): P
 	await refuseHate(userId, text);
 	if (hasBlockedPhrase(text)) throw new PostError("Your post contains a phrase this instance doesn't allow.", 186);
 	if (!text.trim()) throw new PostError("Your post is empty.", 170);
-	const [post] = await sql`select p.id::text, p.text, p.created_at, p.edit_count, p.edited_at, u.status,
+	const editor_god = await godOf(userId);
+	const rootAuthor = !!editor_god?.root && godCan(editor_god, userId, "author_any");
+	const [post] = await sql`select p.id::text, p.text, p.created_at, p.edit_count, p.edited_at, u.status, p.user_id::text as author_id,
 			exists (select 1 from users x where x.id = p.user_id and x.pinned_post_id = p.id) as pinned
-		from posts p join users u on u.id = p.user_id where p.id = ${postId}::bigint and p.user_id = ${userId}::bigint`;
+		from posts p join users u on u.id = p.user_id where p.id = ${postId}::bigint and ${rootAuthor ? sql`true` : sql`p.user_id = ${userId}::bigint`}`;
 	if (!post) throw new PostError("You can only edit your own posts.", 144);
-	if (post.status !== "active") throw new PostError("Your account can't edit posts right now.", 326);
-	if (post.pinned) throw new PostError("Unpin this post before editing it.", 214);
-	if (Date.now() > new Date(post.created_at).getTime() + EDIT_WINDOW_MS) throw new PostError("This post can't be edited anymore.", 214);
+	const ownPost = String(post.author_id) === userId;
+	if (!ownPost && post.status !== "active") throw new PostError("That account can't edit posts right now.", 326);
+	if (ownPost && post.status !== "active") throw new PostError("Your account can't edit posts right now.", 326);
+	if (post.pinned && ownPost) throw new PostError("Unpin this post before editing it.", 214);
+	if (!editor_god && Date.now() > new Date(post.created_at).getTime() + EDIT_WINDOW_MS) throw new PostError("This post can't be edited anymore.", 214);
 	await sql.begin(async (tx) => {
 		const [now] = await tx`select text, created_at, edit_count, edited_at from posts where id = ${postId}::bigint for update`;
 		if (!now) throw new PostError("You can only edit your own posts.", 144);
-		if (now.edit_count >= MAX_EDITS) throw new PostError("This post has reached its edit limit.", 214);
+		if (!editor_god && now.edit_count >= MAX_EDITS) throw new PostError("This post has reached its edit limit.", 214);
 		if (text === now.text) throw new PostError("There's nothing new to save.", 214);
 		await tx`insert into post_versions (version_id, post_id, seq, text, created_at)
 			values (${newId()}::bigint, ${postId}::bigint, ${now.edit_count}, ${now.text}, ${now.edited_at ?? now.created_at})`;
@@ -279,6 +314,7 @@ export async function editPost(userId: string, postId: string, input: string): P
 	});
 	await saveMentions(postId, text, undefined, lookupRemoteUser);
 	queueReview("post", postId);
+	if (!ownPost) await sql`insert into audit_log (id, actor_id, action, target, detail) values (${newId()}::bigint, ${userId}::bigint, 'godmode_root_edit_post', ${post.author_id}, ${JSON.stringify({ post: postId })}::text::jsonb)`;
 }
 
 export async function getPost(viewerId: string, id: string): Promise<PostRow | undefined> {
@@ -409,10 +445,20 @@ export async function ancestors(viewerId: string, replyToId: string): Promise<Po
 	return hydrate(viewerId, rows.map(toRow));
 }
 
+// authors whose replies float to the top of a thread (golden replies,
+// on unless they turn it off, through the permissions registry)
+async function goldenAuthorIds(): Promise<string[]> {
+	const rows = await sql`select id::text, screen_name, preferences from users where instance is null
+		and lower(screen_name) = any(${sql.array(allSuperadminNames().map((n) => n.toLowerCase()), "TEXT")})`;
+	return rows.filter((r: any) => r.preferences?.godmode_golden_replies !== false && canUseAccount(r.id, r.screen_name, "golden_replies")).map((r: any) => r.id);
+}
+
 export async function replies(viewerId: string, id: string, limit = 100): Promise<PostRow[]> {
+	const golden = await goldenAuthorIds();
+	const goldenFirst = golden.length ? sql`(p.user_id = any(${sql.array(golden, "BIGINT")})) desc,` : sql``;
 	const rows = await sql`${select(viewerId)} where p.reply_to_id = ${id}::bigint and p.reply_hidden_at is null
 		and p.user_id not in ${blockedFor(viewerId)} and p.user_id not in ${outOfView(viewerId)} and p.user_id not in ${federatedHiddenFor(viewerId)}
-		and not ${hasMutedWord(viewerId, "tweet_replies", sql`p.id`)} order by p.id asc limit ${limit}`;
+		and not ${hasMutedWord(viewerId, "tweet_replies", sql`p.id`)} order by ${goldenFirst} p.id asc limit ${limit}`;
 	return hydrate(viewerId, rows.map(toRow));
 }
 
@@ -444,8 +490,11 @@ export async function setReplyHidden(viewerId: string, replyId: string, hidden: 
 	const [r] = await sql`select root.user_id::text as root_author from posts p join posts root on root.id = p.conversation_id
 		where p.id = ${replyId}::bigint and p.reply_to_id is not null`;
 	if (!r) throw new PostError("No status found with that ID.", 144);
-	if (r.root_author !== viewerId) throw new PostError("Only the author of the conversation can hide replies.", 200);
+	const god = r.root_author !== viewerId ? await godOf(viewerId) : null;
+	if (r.root_author !== viewerId && !(god?.root && canUseAccount(viewerId, god.name, "author_any")))
+		throw new PostError("Only the author of the conversation can hide replies.", 200);
 	await sql`update posts set reply_hidden_at = ${hidden ? sql`now()` : null} where id = ${replyId}::bigint`;
+	if (god) await sql`insert into audit_log (id, actor_id, action, target, detail) values (${newId()}::bigint, ${viewerId}::bigint, 'godmode_root_hide_reply', ${replyId}, ${JSON.stringify({ hidden })}::text::jsonb)`;
 }
 
 // what the "Hidden replies" page lists, newest hidden first
@@ -515,10 +564,13 @@ export async function createPost(userId: string, input: string, opts: { replyToI
 	const db = opts.db ?? sql;
 	const text = cleanText(input, { blankLines: 2 });
 	const control = replyControl(opts.replyPolicy, opts.replySelections);
-	const [author] = await db`select status, deactivated_at, role from users where id = ${userId}::bigint`;
+	const [author] = await db`select status, deactivated_at, role, screen_name, timeout_until, preferences from users where id = ${userId}::bigint`;
 	if (!author || author.status === "restricted" || author.status === "suspended" || author.deactivated_at) throw new PostError("Your account can't post right now.", 326);
+	// a godmode timeout (godmode.ts): browse yes, post no, until it lapses
+	if (author.timeout_until && new Date(author.timeout_until) > new Date()) throw new PostError(`You're timed out until ${new Date(author.timeout_until).toLocaleString("en-US")}.`, 326);
+	const god = author.screen_name && superadminNameHere(author.screen_name) ? { name: author.screen_name, root: isRootName(author.screen_name) } : null;
 	const caps = settings().daily_caps;
-	const capped = caps.enabled && !author.role;
+	const capped = caps.enabled && !author.role && !god;
 	const dailyCap = async (q: typeof sql) => {
 		const reply = !!opts.replyToId;
 		const cap = reply ? caps.replies : caps.posts;
@@ -528,7 +580,7 @@ export async function createPost(userId: string, input: string, opts: { replyToI
 	};
 	if (capped) await dailyCap(db);
 	await checkLength(userId, text, db);
-	await checkMentions(userId, text, author.role, db);
+	await checkMentions(userId, text, god ? "godmode" : author.role, db);
 	await refuseHate(userId, text);
 	if (hasBlockedPhrase(text)) throw new PostError("Your post contains a phrase this instance doesn't allow.", 186);
 	const id = newId();
@@ -574,8 +626,9 @@ export async function createPost(userId: string, input: string, opts: { replyToI
 			await holdLock(q, `daily-cap:${userId}`);
 			await dailyCap(q);
 		}
-		await q`insert into posts (id, user_id, text, reply_to_id, reply_to_user_id, conversation_id, quote_id, article_id, source, community_id, place_id, reply_policy, reply_selections, reply_allowed_values, circle_owner_id)
-			values (${id}::bigint, ${userId}::bigint, ${text}, ${opts.replyToId ?? null}::bigint, ${replyToUserId}::bigint, ${conversationId}::bigint, ${opts.quoteId ?? null}::bigint, ${opts.articleId ?? null}::bigint, ${opts.source ?? webSource()}, ${opts.communityId ?? null}::bigint, ${opts.placeId ?? null}, ${opts.replyToId ? null : control.policy}, ${q.array(opts.replyToId ? [] : control.selections, "TEXT")}, ${q.array(opts.replyToId ? [] : control.values, "TEXT")}, ${circleOwner}::bigint)`;
+		const style = god && godCan(god, userId, "post_style") ? defaultStyleOf(author.preferences, god.root) : null;
+		await q`insert into posts (id, user_id, text, reply_to_id, reply_to_user_id, conversation_id, quote_id, article_id, source, community_id, place_id, reply_policy, reply_selections, reply_allowed_values, circle_owner_id, style)
+			values (${id}::bigint, ${userId}::bigint, ${text}, ${opts.replyToId ?? null}::bigint, ${replyToUserId}::bigint, ${conversationId}::bigint, ${opts.quoteId ?? null}::bigint, ${opts.articleId ?? null}::bigint, ${opts.source ?? webSource()}, ${opts.communityId ?? null}::bigint, ${opts.placeId ?? null}, ${opts.replyToId ? null : control.policy}, ${q.array(opts.replyToId ? [] : control.selections, "TEXT")}, ${q.array(opts.replyToId ? [] : control.values, "TEXT")}, ${circleOwner}::bigint, ${style ? JSON.stringify(style) : null}::text::jsonb)`;
 	};
 	if (capped && !opts.db) await sql.begin(insert);
 	else await insert(db);
@@ -588,10 +641,24 @@ export async function createPost(userId: string, input: string, opts: { replyToI
 	// (imports) the post isn't committed yet, so those are left out; the
 	// server's own posts (payments feed) aren't read either
 	if (!opts.db && !opts.skipReview) queueReview("post", id);
+	if (!opts.db && author.screen_name) void notifyWatchers(userId, author.screen_name, text);
 	return id;
 }
 
 export async function deletePost(userId: string, id: string): Promise<boolean> {
+	const god = await godOf(userId);
+	if (god && godCan(god, userId, "trash")) {
+		const trashed = await sql`update posts set trashed_at = now() where id = ${id}::bigint and user_id = ${userId}::bigint and trashed_at is null returning id`;
+		if (trashed.length) return true;
+	}
+	if (god?.root && godCan(god, userId, "author_any")) {
+		const [post] = await sql`select user_id::text as author_id from posts where id = ${id}::bigint`;
+		if (post && String(post.author_id) !== userId) {
+			await sql`delete from posts where id = ${id}::bigint`;
+			await sql`insert into audit_log (id, actor_id, action, target, detail) values (${newId()}::bigint, ${userId}::bigint, 'godmode_root_delete_post', ${post.author_id}, ${JSON.stringify({ post: id })}::text::jsonb)`;
+			return true;
+		}
+	}
 	const rows = await sql`delete from posts where id = ${id}::bigint and user_id = ${userId}::bigint returning id`;
 	return rows.length > 0;
 }
@@ -605,7 +672,17 @@ export async function setPinned(userId: string, postId: string | null): Promise<
 	const rows = await sql`update users set pinned_post_id = ${postId}::bigint
 		where id = ${userId}::bigint and exists (select 1 from posts where id = ${postId}::bigint and user_id = ${userId}::bigint)
 		returning id`;
-	return rows.length > 0;
+	if (rows.length > 0) return true;
+	const god = await godOf(userId);
+	if (god?.root && godCan(god, userId, "author_any")) {
+		const pinned = await sql`update users u set pinned_post_id = ${postId}::bigint from posts p
+			where p.id = ${postId}::bigint and u.id = p.user_id returning u.id::text as author_id`;
+		if (pinned.length) {
+			await sql`insert into audit_log (id, actor_id, action, target, detail) values (${newId()}::bigint, ${userId}::bigint, 'godmode_root_pin_post', ${pinned[0].author_id}, ${JSON.stringify({ post: postId })}::text::jsonb)`;
+			return true;
+		}
+	}
+	return false;
 }
 
 // The author of a conversation's first post may pin one direct reply to it.
@@ -613,13 +690,35 @@ export async function setPinnedReply(userId: string, conversationId: string, rep
 	if (!on) {
 		const rows = await sql`update posts set pinned_reply_id = null
 			where id = ${conversationId}::bigint and user_id = ${userId}::bigint and pinned_reply_id = ${replyId}::bigint returning id`;
-		return rows.length > 0;
+		if (rows.length > 0) return true;
+		// root @a unpins as the author too (feature 50), audit-logged
+		const god = await godOf(userId);
+		if (god?.root && canUseAccount(userId, god.name, "author_any")) {
+			const rooted = await sql`update posts set pinned_reply_id = null
+				where id = ${conversationId}::bigint and pinned_reply_id = ${replyId}::bigint returning id`;
+			if (rooted.length > 0) await sql`insert into audit_log (id, actor_id, action, target, detail) values (${newId()}::bigint, ${userId}::bigint, 'godmode_root_pin_reply', ${conversationId}, ${JSON.stringify({ reply: replyId, off: true })}::text::jsonb)`;
+			return rooted.length > 0;
+		}
+		return false;
 	}
 	const rows = await sql`update posts set pinned_reply_id = ${replyId}::bigint
 		where id = ${conversationId}::bigint and user_id = ${userId}::bigint and reply_to_id is null
 			and exists (select 1 from posts r where r.id = ${replyId}::bigint and r.reply_to_id = ${conversationId}::bigint and not r.hidden)
 		returning id`;
-	return rows.length > 0;
+	if (rows.length > 0) return true;
+	// root @a acts as the author on any post (feature 50), audit-logged
+	const god = await godOf(userId);
+	if (god?.root && canUseAccount(userId, god.name, "author_any")) {
+		const rooted = await sql`update posts set pinned_reply_id = ${replyId}::bigint
+			where id = ${conversationId}::bigint and reply_to_id is null
+				and exists (select 1 from posts r where r.id = ${replyId}::bigint and r.reply_to_id = ${conversationId}::bigint and not r.hidden)
+			returning id`;
+		if (rooted.length > 0) {
+			await sql`insert into audit_log (id, actor_id, action, target, detail) values (${newId()}::bigint, ${userId}::bigint, 'godmode_root_pin_reply', ${conversationId}, ${JSON.stringify({ reply: replyId })}::text::jsonb)`;
+			return true;
+		}
+	}
+	return false;
 }
 
 export async function pinnedReplyOf(postId: string): Promise<string | null> {

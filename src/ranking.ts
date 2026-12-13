@@ -14,6 +14,7 @@ import { sql } from "./db";
 import { idTime, newId } from "./ids";
 import { type FeedItem, communityVisible, homeHidden, itemsFromRows } from "./posts";
 import { followedTopicMatch, unwantedTopicMatch } from "./topics";
+import { canUseAccount } from "./superadmins";
 
 // how many candidates are ranked; the feed ends after them
 const CANDIDATES = 600;
@@ -174,6 +175,11 @@ export async function rankedFeed(viewerId: string, opts: { asOf: string; offset:
 async function rank(viewerId: string, asOf: string): Promise<Ranked> {
 	// an item id: only entries up to it count, and ages are measured from its time
 	const at = idTime(asOf);
+	// aura boost (godmode): authors who switched their aura on get a ranking
+	// preference; resolved through the permissions registry like every gate
+	const auraRows = await sql`select id::text, screen_name from users where instance is null and preferences->'godmode_aura' = 'true'::jsonb`;
+	const auraIds = auraRows.filter((r: any) => canUseAccount(r.id, r.screen_name, "aura")).map((r: any) => r.id);
+	const auraMatch = auraIds.length ? sql`d.original_author = any(${sql.array(auraIds, "BIGINT")})` : sql`false`;
 	const rows = await sql`
 		with candidates as (
 			select f.*, (select x.user_id from posts x where x.id = f.post_id) as original_author
@@ -216,7 +222,9 @@ async function rank(viewerId: string, asOf: string): Promise<Ranked> {
 				-- authors the viewer engaged with in the last month, up to double
 				(1 + least(1.0, 0.1 * coalesce((select af.n from affinity af where af.author = d.original_author), 0))) as affinity,
 				-- the viewer's own posts are known to them already
-				(case when d.original_author = ${viewerId}::bigint then 0.5 else 1.0 end) as own
+				(case when d.original_author = ${viewerId}::bigint then 0.5 else 1.0 end) as own,
+				-- godmode aura boost
+				(case when ${auraMatch} then 1.6 else 1.0 end) as aura
 			from (select distinct post_id, original_author from candidates) d
 		),
 		scored as (
@@ -224,7 +232,7 @@ async function rank(viewerId: string, asOf: string): Promise<Ranked> {
 				p.engagement
 				-- people the viewer follows: their posts and reposts
 				* (case when c.author_id in (select followee_id from follows where follower_id = ${viewerId}::bigint) then 2.0 else 1.0 end)
-				* p.social * p.topic * p.affinity * p.own
+				* p.social * p.topic * p.affinity * p.own * p.aura
 				-- halves every HALF_LIFE hours: a day-old post needs about 50 times the
 				-- engagement of a new one, so a quiet instance's feed still moves
 				* power(0.5, greatest(extract(epoch from (${at}::timestamptz - c.created_at)) / 3600, 0) / ${HALF_LIFE})

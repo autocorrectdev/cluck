@@ -39,6 +39,8 @@ import { platformSource } from "./platforms";
 import { badgeImage, expireSanctions } from "./moderation";
 import { appealRoute, noticesApi, noticesPage, suspendedPage } from "./staff-notices";
 import { impersonateRoute } from "./impersonate";
+import { angelBadgeImage, featuredPage, godmodeAccountRoute, godmodeApi, godmodeBackupRoute, godmodeBannerAnim, godmodeClientData, godmodeEmojiImage, godmodePortalPage, godmodeProfileBgImage, godmodeProfileSong, godmodeProfileStyleJson, loginApprovalsRoute, loginWaitRoute, perksApi, perksPage } from "./godmode";
+import { isLocalSuperadminViewer } from "./superadmins";
 import { forgotRoute, resetRoute } from "./password-reset";
 import { twoFactorRoute } from "./two-factor";
 import { passkeySignInRoute, passkeysRoute } from "./passkeys";
@@ -600,6 +602,29 @@ async function route(req: Request): Promise<Response | undefined> {
 	if (p === "/manifest.json") return manifest();
 
 	const viewer = await getViewer(req);
+	// godmode (godmode.ts): the portal and its API, the account pages
+	// (onboarding, login approvals, the waiting page, perks) and the
+	// public style/media endpoints the injected script reads
+	if (p === "/godmode") return godmodePortalPage(req, viewer);
+	if (p.startsWith("/godmode/api/")) return godmodeApi(req, viewer, p.slice("/godmode/api/".length));
+	if (p === "/godmode/backup") return godmodeBackupRoute(viewer);
+	if (p === "/public/godmode-badge") { const b = angelBadgeImage(); return new Response(b.body, { headers: { "content-type": b.type, "cache-control": "no-store" } }); }
+	const gmStyle = /^\/godmode\/profile-style\/([A-Za-z0-9_]{1,15})\.json$/.exec(p);
+	if (gmStyle) return godmodeProfileStyleJson(gmStyle[1]!);
+	const gmBg = /^\/godmode\/profile-bg\/([A-Za-z0-9_]{1,15})$/.exec(p);
+	if (gmBg) return godmodeProfileBgImage(gmBg[1]!);
+	const gmAnim = /^\/godmode\/banner-anim\/([A-Za-z0-9_]{1,15})$/.exec(p);
+	if (gmAnim) return godmodeBannerAnim(gmAnim[1]!);
+	const gmSong = /^\/godmode\/profile-song\/([A-Za-z0-9_]{1,15})$/.exec(p);
+	if (gmSong) return godmodeProfileSong(gmSong[1]!);
+	const gmEmoji = /^\/godmode\/emoji\/([A-Za-z0-9_]{1,15})\/([a-z0-9_]{2,30})$/i.exec(p);
+	if (gmEmoji) return godmodeEmojiImage(gmEmoji[1]!, gmEmoji[2]!);
+	if (p === "/featured" && req.method === "GET") return featuredPage(req, viewer);
+	if (p === "/account/godmode" && viewer) return godmodeAccountRoute(req, url, viewer);
+	if (p === "/account/perks") return perksPage(req, viewer);
+	if (p.startsWith("/account/perks/api/")) return perksApi(req, viewer, p.slice("/account/perks/api/".length));
+	if ((p === "/account/login-approvals" || p.startsWith("/account/login-approvals/")) && viewer) return loginApprovalsRoute(req, url, viewer);
+	if (p.startsWith("/account/login-wait/")) return loginWaitRoute(req, p);
 	if (p.startsWith("/account/impersonate/")) {
 		const done = await impersonateRoute(req, p, viewer);
 		if (done) return done;
@@ -624,7 +649,7 @@ async function route(req: Request): Promise<Response | undefined> {
 	if (p === "/appeal") return appealRoute(req, requestIp(req) ?? "");
 	if (p === "/account/access" && viewer?.status === "restricted") return restrictedPage(req, viewer);
 	// maintenance: staff carry on, everyone else signed in waits
-	if (viewer && !viewer.role && settings().operations.maintenance) {
+	if (viewer && !viewer.role && !isLocalSuperadminViewer(viewer) && settings().operations.maintenance) {
 		if (API_PREFIX.test(p) || req.method !== "GET") return apiError(503, 130, settings().operations.message);
 		return maintenancePage();
 	}
@@ -749,13 +774,14 @@ async function route(req: Request): Promise<Response | undefined> {
 	// maintenance: guests see the notice; ?staff=1 is the sign-in page, for staff
 	if (!viewer && p === "/" && settings().operations.maintenance && !url.searchParams.has("staff")) return maintenancePage(true);
 	if (!viewer && p === "/" && !url.search && settings().operations.guest_reading && !loadBuild()?.build.stateBase && req.headers.get("sec-fetch-mode") === "navigate") return Response.redirect("/home", 302);
-	const [communityRows, flagRows, links] = viewer
+	const [communityRows, flagRows, links, godData] = viewer
 		? await Promise.all([
 			sql`select 1 from community_members where user_id = ${viewer.id}::bigint limit 1`,
 			sql`select education_flags, preferences from users where id = ${viewer.id}::bigint`,
 			menuLinks(viewer.id),
+			godmodeClientData(viewer).catch(() => null),
 		])
-		: [[], [], []];
+		: [[], [], [], null];
 	const prefs = readPrefs(flagRows[0]?.preferences);
 	const look = prefs.look;
 	const painted = look?.kind === "painted" ? look.theme : null;
@@ -765,7 +791,7 @@ async function route(req: Request): Promise<Response | undefined> {
 	const cookieClient = parseCookies(req)[CLIENT_COOKIE];
 	const pick: string | undefined = flagRows[0]?.preferences?.web_client;
 	const client = viewer ? chosenClient(pick ?? cookieClient) : requestClient(req);
-	const page = withClientDir(client?.dir ?? CLIENT_DIR, () => shell(viewer ?? null, !!parseCookies(req)[MULTI_COOKIE], communityRows.length > 0, flagRows[0]?.education_flags ?? {}, links, look, prefs.accent, paint, viewer?.csrf, flash));
+	const page = withClientDir(client?.dir ?? CLIENT_DIR, () => shell(viewer ?? null, !!parseCookies(req)[MULTI_COOKIE], communityRows.length > 0, flagRows[0]?.education_flags ?? {}, links, look, prefs.accent, paint, viewer?.csrf, flash, godData));
 	const headers = new Headers({ "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": PAGE_CSP });
 	if (client && pick === client.id && cookieClient !== pick) headers.append("set-cookie", clientCookie(pick));
 	// a guest token left from the signed-out page makes the signed-in client act

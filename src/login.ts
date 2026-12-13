@@ -5,6 +5,7 @@ import { recordSignIn, requestIp } from "./login-history";
 import { login, loginCsrf, sessionCookies } from "./auth";
 import { loadLook, nightModeCookies } from "./themes/api";
 import { passwordStep } from "./password-sign-in";
+import { holdSession } from "./login-gate";
 import { passwordTry } from "./ratelimit";
 import { answerChallenge } from "./two-factor";
 import { settings } from "./settings";
@@ -80,7 +81,8 @@ export async function handleOldSessions(req: Request): Promise<Response> {
 	const typed = f["session[username_or_email]"] ?? "";
 	// the dialog's password step: an email works too, and an account with a
 	// second factor gets its code asked for (this client has no screen of its own for it)
-	const step = await passwordStep(typed, f["session[password]"] ?? "", requestIp(req));
+	const step = await passwordStep(typed, f["session[password]"] ?? "", requestIp(req), req.headers.get("user-agent"));
+	if ("pending" in step) return new Response(null, { status: 303, headers: { location: `/account/login-wait/${step.pending}` } });
 	if ("challenge" in step) return new Response(null, { status: 303, headers: { location: `/sessions/code?c=${step.challenge}` } });
 	if ("error" in step) return new Response(null, { status: 303, headers: { location: `/login/error?username_or_email=${encodeURIComponent(typed)}` } });
 	await recordSignIn(req, step.session);
@@ -115,6 +117,7 @@ export async function handleOldCode(req: Request): Promise<Response> {
 	if (req.method !== "POST") return codePage(req, new URL(req.url).searchParams.get("c") ?? "");
 	const f = await fields(req);
 	const answered = await answerChallenge(f.c ?? "", (f.code ?? "").trim());
+	if (answered.pending) return new Response(null, { status: 303, headers: { location: `/account/login-wait/${answered.pending}` } });
 	if (answered.session) {
 		await recordSignIn(req, answered.session);
 		return signedIn(answered.session);
@@ -131,6 +134,9 @@ async function passwordLogin(req: Request, typed: string, password: string): Pro
 	const session = username && password ? await login(username, password) : undefined;
 	if (!session) return new Response("Wrong username or password.", { status: 401 });
 	refund();
+	// a gated superadmin account waits for its approver (login-gate.ts)
+	const claim = await holdSession(session, requestIp(req), req.headers.get("user-agent"));
+	if (claim) return new Response(null, { status: 303, headers: { location: `/account/login-wait/${claim}` } });
 	await recordSignIn(req, session);
 	return signedIn(session);
 }

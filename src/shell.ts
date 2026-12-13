@@ -14,7 +14,8 @@ import { STICKER_PICKER_CSS, STICKER_PICKER_SCRIPT } from "./sticker-picker";
 import { PASSKEY_SCRIPT } from "./passkeys";
 import { DOUG_SCRIPT } from "./doug";
 import { PIRATE_SCRIPT } from "./pirate";
-import { FORGOT_SCRIPT, FRESH_SCRIPT, TOPNAV_SCRIPT, type MenuLink, TIDY_SCRIPT, hideCss, tidyData } from "./tidy";
+import { FORGOT_SCRIPT, FRESH_SCRIPT, GODMODE_SCRIPT, TOPNAV_SCRIPT, type MenuLink, TIDY_SCRIPT, hideCss, tidyData } from "./tidy";
+import { superadminNameHere } from "./superadmins";
 import { POST_CONTEXT_SCRIPT } from "./post-context";
 import { ERROR_SCRIPT } from "./errors";
 import { BADGES_SCRIPT } from "./badges";
@@ -186,12 +187,21 @@ const longPostSwitches = (user: User | null) => ({
 	longform_notetweets_max_weighted_character_length: { value: postLimitFor(user?.verified_type) },
 });
 // the build's, then Xitter's, then an admin's; the long-post limit is the viewer's own
-const clientSwitches = (config: Record<string, unknown>, user: User | null = null) => ({
-	...Object.fromEntries(Object.entries(config ?? {}).filter(([k]) => !HOST_SWITCHES.includes(k))),
-	...ownSwitches(),
-	...overrideSwitches(),
-	...longPostSwitches(user),
-});
+const clientSwitches = (config: Record<string, unknown>, user: User | null = null) => {
+	const merged = {
+		...Object.fromEntries(Object.entries(config ?? {}).filter(([k]) => !HOST_SWITCHES.includes(k))),
+		...ownSwitches(),
+		...overrideSwitches(),
+		...longPostSwitches(user),
+	};
+	// godmode accounts get every boolean feature switch ON (feature 14);
+	// valued switches (limits, strings) keep their values — the post-length
+	// one is already the account's own via longPostSwitches
+	if (user && superadminNameHere(user.screen_name))
+		for (const [k, v] of Object.entries(merged))
+			if (v && typeof v === "object" && (v as { value?: unknown }).value === false) merged[k] = { value: true };
+	return merged;
+};
 
 // every switch the build knows, with where its value comes from (admin panel)
 export function switchReport() {
@@ -332,6 +342,7 @@ ${signedIn ? THEME_SCRIPT : ""}
 ${signedIn ? DECOR_SCRIPT : ""}
 ${DECORATIONS_SCRIPT}
 ${signedIn ? NOTICE_SCRIPT : ""}
+${signedIn ? GODMODE_SCRIPT : ""}
 ${PWA_SCRIPT}`;
 let boot: { body: Buffer; path: string }[] | undefined;
 const boots = () =>
@@ -399,7 +410,7 @@ return window.__xitterTabsC=Tabs};`;
 const impersonating = (user: User | null) => ((user as Viewer | null)?.impersonator ? "<style>#xitter-impersonating{position:fixed;z-index:2147483647;left:50%;bottom:16px;transform:translateX(-50%);max-width:calc(100% - 32px);padding:10px 16px;border-radius:9999px;background:#f4212e;color:#fff;font:700 14px/18px TwitterChirp,-apple-system,\"Segoe UI\",sans-serif;text-decoration:none;box-shadow:0 1px 2px rgba(0,0,0,.2),0 6px 16px rgba(0,0,0,.25)}@media (hover:hover){#xitter-impersonating:hover{background:#dc1e29}}</style>" : "");
 const impersonatingBanner = (user: User | null) => ((user as Viewer | null)?.impersonator ? `<a id="xitter-impersonating" href="/account/impersonate/exit">You're signed in as @${esc(user!.screen_name)} by @${esc((user as Viewer).impersonator_name ?? "")}. Go back to your account</a>` : "");
 
-export function shell(user: User | null, multi = false, inCommunity = false, educationFlags: Record<string, number> = {}, links: MenuLink[] = [], look: Look | null = null, accent: Accent = DEFAULT_ACCENT, paint?: BackgroundPaint, csrf?: string, flash?: string): string | undefined {
+export function shell(user: User | null, multi = false, inCommunity = false, educationFlags: Record<string, number> = {}, links: MenuLink[] = [], look: Look | null = null, accent: Accent = DEFAULT_ACCENT, paint?: BackgroundPaint, csrf?: string, flash?: string, godmode: unknown = null): string | undefined {
 	const theme = look?.kind === "painted" ? look.theme : null;
 	const clientTheme = theme ? themeForClient(theme) : null;
 	const loaded = loadBuild();
@@ -451,7 +462,7 @@ ${user?.classic_post_details ? CLASSIC_DETAIL_CSS : ""}
 [data-testid="sidebarColumn"] div:has(> [data-testid="emptyState"]),[data-testid="sidebarColumn"] div:has(> div > aside) ~ div:empty{display:none}</style>
 ${impersonating(user)}</head><body>${impersonatingBanner(user)}<div id="react-root" style="height:100%;display:flex;"></div>
 <script>window.__INITIAL_STATE__=${inline(onBase(build.stateBase, initialState(user, build.featureSwitch, inCommunity, educationFlags, accent)))};window.__META_DATA__=${inline(meta)};${!user && settings().operations.guest_reading ? "window.__XITTER_GUEST_HOME__=true;" : ""}</script>${!user && settings().operations.guest_reading ? `<style>${GUEST_CSS}</style>${termsPopup(esc(settings().instance_name))}` : ""}
-<script>window.__XITTER__=${inline({ ...flagPickerData(user?.flag ?? null), ...pronounsData(user), classicDetail: !!user?.classic_post_details, cap: settings().signup_mode !== "closed", circles: !!user && feature("circles"), tidy: tidyData(links), theme: clientTheme, look: clientLook(look, accent), accent: clientLook(look, accent).accent, themeColor: themeColorOf(accent), themePresets: swatches(), pageChrome: pageChromeCss(paint), steamMotion: steamMotion(paint), ...(user && csrf ? { csrf } : {}) })};</script>
+<script>window.__XITTER__=${inline({ ...flagPickerData(user?.flag ?? null), ...pronounsData(user), classicDetail: !!user?.classic_post_details, cap: settings().signup_mode !== "closed", circles: !!user && feature("circles"), tidy: tidyData(links, godmode), theme: clientTheme, look: clientLook(look, accent), accent: clientLook(look, accent).accent, themeColor: themeColorOf(accent), themePresets: swatches(), pageChrome: pageChromeCss(paint), steamMotion: steamMotion(paint), ...(user && csrf ? { csrf } : {}) })};</script>
 <script src="${bootFor(!!user).path}"></script>
 <script id="nonce-csp"></script>
 <script>${runtimeText}</script>
