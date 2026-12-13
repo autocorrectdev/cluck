@@ -12,11 +12,11 @@ import { isOrganizationSql, localName } from "./users";
 
 export const AFFILIATION_LIMIT = 10;
 
-type Org = { id: string; screen_name: string; name: string; self: boolean; allow_affiliates: boolean };
+export type Org = { id: string; screen_name: string; name: string; self: boolean; allow_affiliates: boolean };
 
 
 // the organisation this account runs: itself, or the one it manages
-async function managedOrg(viewer: Viewer): Promise<Org | undefined> {
+export async function managedOrg(viewer: Viewer): Promise<Org | undefined> {
 	const [org] = await sql`select u.id::text, u.screen_name, u.name, u.id = ${viewer.id}::bigint as self, u.allow_affiliates from users u
 		where ${isOrganizationSql(sql`u`)} and (u.id = ${viewer.id}::bigint
 			or u.id in (select org_id from affiliations where user_id = ${viewer.id}::bigint and manager))

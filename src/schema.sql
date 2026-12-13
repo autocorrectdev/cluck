@@ -1968,3 +1968,96 @@ alter table ads add column if not exists name text;
 alter table ads add column if not exists existing_post boolean not null default false;
 create index if not exists ads_post_idx on ads (post_id) where post_id is not null;
 alter table users add column if not exists allow_affiliates boolean not null default true;
+
+-- Cluck Business (business.ts, business-admin.ts): jobs, radar, support
+-- tickets and the handle marketplace
+create table if not exists jobs (
+	id bigint primary key,
+	org_id bigint not null references users (id) on delete cascade,
+	title text not null check (char_length(title) between 1 and 120),
+	description text not null default '',
+	location text not null default '',
+	kind text not null default 'Full-time',
+	apply_url text,
+	apply_handle text,
+	status text not null default 'open' check (status in ('open', 'closed')),
+	created_at timestamptz not null default now(),
+	updated_at timestamptz not null default now()
+);
+create index if not exists jobs_org_idx on jobs (org_id, status, id desc);
+create index if not exists jobs_open_idx on jobs (status, id desc);
+
+create table if not exists radar_searches (
+	id bigint primary key,
+	org_id bigint not null references users (id) on delete cascade,
+	keyword text not null check (char_length(keyword) between 1 and 100),
+	created_at timestamptz not null default now(),
+	unique (org_id, keyword)
+);
+create index if not exists radar_searches_org_idx on radar_searches (org_id, id);
+
+create table if not exists support_tickets (
+	id bigint primary key,
+	org_id bigint not null references users (id) on delete cascade,
+	opened_by bigint not null references users (id) on delete cascade,
+	subject text not null check (char_length(subject) between 1 and 200),
+	priority text not null default 'gold' check (priority in ('gold', 'normal')),
+	status text not null default 'open' check (status in ('open', 'answered', 'closed')),
+	created_at timestamptz not null default now(),
+	updated_at timestamptz not null default now()
+);
+create index if not exists support_tickets_org_idx on support_tickets (org_id, id desc);
+create index if not exists support_tickets_status_idx on support_tickets (status, updated_at desc);
+create table if not exists support_ticket_messages (
+	id bigint primary key,
+	ticket_id bigint not null references support_tickets (id) on delete cascade,
+	author_id bigint references users (id) on delete set null,
+	staff boolean not null default false,
+	body text not null check (char_length(body) between 1 and 5000),
+	created_at timestamptz not null default now()
+);
+create index if not exists support_ticket_messages_idx on support_ticket_messages (ticket_id, id);
+
+-- a listing is a handle for sale or for request. seller_id is who is paid
+-- (null: the instance, the coins are burned). only_user_id restricts a
+-- listing to one account (an approved request, or the 30-day hold on the
+-- handle a buyer just gave up). source_user_id is the deactivated account
+-- whose handle it is, when an admin lists one of those.
+create table if not exists handle_listings (
+	id bigint primary key,
+	handle text not null,
+	price_cents bigint check (price_cents is null or price_cents > 0),
+	seller_id bigint references users (id) on delete set null,
+	source_user_id bigint references users (id) on delete set null,
+	only_user_id bigint references users (id) on delete set null,
+	approved boolean not null default false,
+	status text not null default 'listed' check (status in ('listed', 'reserved', 'sold')),
+	created_by bigint references users (id) on delete set null,
+	created_at timestamptz not null default now(),
+	expires_at timestamptz
+);
+create index if not exists handle_listings_open_idx on handle_listings (status, id desc);
+create unique index if not exists handle_listings_live_idx on handle_listings (lower(handle)) where status in ('listed', 'reserved');
+create table if not exists handle_requests (
+	id bigint primary key,
+	listing_id bigint references handle_listings (id) on delete cascade,
+	handle text not null,
+	requester_id bigint not null references users (id) on delete cascade,
+	note text not null default '',
+	status text not null default 'pending' check (status in ('pending', 'approved', 'denied')),
+	created_at timestamptz not null default now(),
+	decided_at timestamptz,
+	decided_by bigint references users (id) on delete set null
+);
+create index if not exists handle_requests_status_idx on handle_requests (status, id);
+create table if not exists handle_sales (
+	id bigint primary key,
+	listing_id bigint references handle_listings (id) on delete set null,
+	handle text not null,
+	buyer_id bigint not null references users (id) on delete cascade,
+	seller_id bigint references users (id) on delete set null,
+	price_cents bigint not null default 0,
+	old_handle text,
+	created_at timestamptz not null default now()
+);
+create index if not exists handle_sales_buyer_idx on handle_sales (buyer_id, id desc);

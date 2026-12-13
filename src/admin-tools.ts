@@ -746,7 +746,7 @@ export const toolActions: Record<string, Action> = {
 	},
 
 	// update-check.ts: what the last check found (one runs if none has), or a fresh check
-	updateStatus: { role: "admin", run: async () => ({ status: updateStatus() ?? (process.env.UPDATE_CHECK === "off" ? null : await checkForUpdate()), self_update: selfUpdateEnabled() }) },
+	updateStatus: { role: "admin", run: async () => ({ status: updateStatus() ?? (process.env.UPDATE_CHECK === "on" ? await checkForUpdate() : null), self_update: selfUpdateEnabled() }) },
 	checkUpdate: { role: "admin", run: async () => ({ status: await checkForUpdate(), self_update: selfUpdateEnabled() }) },
 	// self-update.ts: an update goes on after the answer; the panel follows it with selfUpdate
 	selfUpdate: { role: "admin", run: async () => ({ ...selfUpdateStatus(), auto_update: settings().auto_update }) },

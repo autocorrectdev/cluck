@@ -2,7 +2,8 @@
 // panel. Every six hours it asks GitHub about the repository's main branch
 // (UPDATE_REPO, else the one last updated from in the panel (self-update.ts),
 // else the GitHub repository source_url names, else Xittered/xitter;
-// UPDATE_BRANCH, else the panel's; UPDATE_CHECK=off turns it off).
+// UPDATE_BRANCH, else the panel's). Cluck change: the check is OFF unless
+// UPDATE_CHECK=on is set on purpose; upstream releases are not chased here.
 //
 // With a known commit (a git checkout, or XITTER_COMMIT) GitHub says how many
 // commits the branch is ahead of it. The Docker image has no .git, so without
@@ -166,7 +167,7 @@ function autoUpdate(s: UpdateStatus) {
 }
 
 export function startUpdateChecks() {
-	if (process.env.UPDATE_CHECK === "off") return;
+	if (process.env.UPDATE_CHECK !== "on") return;
 	setInterval(() => void checkForUpdate().catch((e) => console.error("update check:", e)), EVERY).unref();
 	void checkForUpdate().catch((e) => console.error("update check:", e));
 }
