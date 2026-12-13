@@ -21,6 +21,7 @@ import { backupPath, startBackups } from "./backups";
 import { startUpdateChecks } from "./update-check";
 import { memberInvitesRoute } from "./member-invites";
 import { orgRoute } from "./org-manage";
+import { businessRoute, handlesPage, jobsPage } from "./business";
 import { menuLinks } from "./tidy";
 import { isPlayerPage, playerPage } from "./player-card";
 import { chatMediaRoute, chatSocket, juiceboxProxy, socketUser } from "./chat";
@@ -111,7 +112,7 @@ const MIME: Record<string, string> = {
 // The client also calls outside services on its own (grok.com checkout, ads
 // measurement). Requests from the page may only reach this instance.
 const SETTINGS_PAGES = new Set(
-	["apps", "invites", "organisation", "decor", "theme", "decoration", "automation", "notices", "instances", "passkeys", "import", "migrate", "api", "notes/appeals", "email", "2fa", "merchant", "gifs", "post-details", "labels", "guests", "client"].map((s) => `/account/${s}`),
+	["apps", "invites", "organisation", "business", "decor", "theme", "decoration", "automation", "notices", "instances", "passkeys", "import", "migrate", "api", "notes/appeals", "email", "2fa", "merchant", "gifs", "post-details", "labels", "guests", "client"].map((s) => `/account/${s}`),
 );
 
 const PAGE_CSP = "connect-src 'self' blob: data:; font-src 'self'";
@@ -674,6 +675,9 @@ async function route(req: Request): Promise<Response | undefined> {
 	if ((p === "/account/import" || p === "/account/import/upload") && viewer) return importRoute(req, url, viewer);
 	if (p === "/account/decoration" && viewer) return decorationRoute(req, viewer);
 	if (p === "/account/organisation" && viewer) return orgRoute(req, viewer);
+	if (p === "/account/business" && viewer) return businessRoute(req, viewer, url);
+	if (p === "/jobs") return jobsPage(req, viewer ?? null);
+	if (p === "/handles") return handlesPage(req, viewer ?? null);
 	if (p === "/account/decor" && viewer) return decorRoute(req, viewer);
 	if (p === "/account/theme" && viewer) return themeRoute(req, viewer);
 	if (p === "/account/font" && viewer) return fontRoute(req, viewer);

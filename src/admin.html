@@ -514,6 +514,9 @@ const PAGES = {
 	permissions: { icon: "admin_panel_settings", title: "Staff permissions", needs: "admin" },
 	security: { icon: "shield_lock", title: "Security", needs: "admin" },
 	backups: { icon: "backup", title: "Backups", needs: "admin" },
+	tickets: { icon: "support_agent", title: "Support tickets", needs: "support" },
+	"cluck-updates": { icon: "rocket_launch", title: "Cluck updates", needs: "admin" },
+	handles: { icon: "alternate_email", title: "Handle marketplace", needs: "admin" },
 	client: { icon: "system_update", title: "Client", needs: "admin" },
 	update: { icon: "upgrade", title: "Server update", needs: "admin" },
 	audit: { icon: "history", title: "Audit log" },
@@ -522,10 +525,10 @@ const PAGES = {
 const GROUPS = [
 	[null, ["overview"]],
 	["Moderation", ["reports", "appeals", "ads", "bulkStrike", "automod", "posts", "articles", "media"]],
-	["People", ["users", "orgs", "invites", "badges"]],
+	["People", ["users", "orgs", "invites", "badges", "handles"]],
 	["Content", ["stickers", "hashflags", "topics", "cards"]],
 	["Instance", ["settings-account", "settings-limits", "settings-community", "settings-safety", "settings-discovery", "settings-branding", "switches", "money", "email", "apps", "oauth", "federation"]],
-	["Staff and system", ["permissions", "security", "audit", "errors", "backups", "client", "update"]],
+	["Staff and system", ["permissions", "security", "audit", "errors", "backups", "client", "update", "tickets", "cluck-updates"]],
 ];
 function openGroup(g, on) {
 	g.classList.toggle("open", on);
@@ -775,6 +778,73 @@ const RENDER = {
 			if (!(await ask("Delete " + b.dataset.del + "?"))) return;
 			act(() => api("deleteBackup", { name: b.dataset.del }), "Deleted").then(route);
 		});
+	},
+
+	async tickets(main) {
+		const { tickets, messages } = await api("supportTickets");
+		const thread = (t) => messages.filter((m) => m.ticket_id === t.id).map((m) => '<div class="box" style="margin:8px 0"><p class="small dim">' + (m.staff ? "Support team" : "@" + esc(m.screen_name || "")) + " · " + esc(when(m.created_at)) + '</p><p style="white-space:pre-wrap">' + esc(m.body) + "</p></div>").join("");
+		main.innerHTML = "<h1>Support tickets</h1>" +
+			'<p class="dim">Priority tickets from gold organisations (Business dashboard &gt; Support). Replying marks a ticket answered; a reply from the organisation reopens it.</p>' +
+			(tickets.length ? tickets.map((t) => '<div class="box" style="margin-bottom:16px"><h2>' + esc(t.subject) + '</h2><p class="small dim">' + esc(t.org_name) + ' @" + esc(t.org_handle) + " · " + esc(t.priority) + " priority · " + esc(t.status) + " · updated " + esc(when(t.updated_at)) + "</p>" + thread(t) +
+				(t.status !== "closed" ? '<div class="row"><input id="treply-' + t.id + '" placeholder="Reply" aria-label="Reply" style="flex:1;min-width:200px"><button class="btn primary" data-reply="' + t.id + '">Reply</button><button class="btn danger" data-close="' + t.id + '">Close ticket</button></div>' : '<p class="dim small">Closed.</p>') + "</div>").join("") : '<div class="empty">No tickets yet.</div>');
+		main.querySelectorAll("[data-reply]").forEach((b) => b.onclick = () => act(() => api("replySupportTicket", { id: b.dataset.reply, body: $("#treply-" + b.dataset.reply).value }), "Reply sent").then(route));
+		main.querySelectorAll("[data-close]").forEach((b) => b.onclick = async () => { if (await ask("Close this ticket?")) act(() => api("closeSupportTicket", { id: b.dataset.close }), "Ticket closed").then(route); });
+	},
+
+	async handles(main) {
+		const { listings, requests, sales, deactivated } = await api("handleListings");
+		const price = (c) => c == null ? "on request" : "$" + (Number(c) / 100).toLocaleString("en-US", { minimumFractionDigits: 2 });
+		main.innerHTML = "<h1>Handle marketplace</h1>" +
+			'<p class="dim">Handles sold for Equicoins at <span class="code">/handles</span>. Listing a deactivated account\'s handle is the approval to release it: nothing is freed until someone buys it, and active accounts are never listed.</p>' +
+			'<div class="box" style="margin-bottom:16px"><h2>New listing</h2><div class="row"><input id="hhandle" placeholder="@handle" aria-label="Handle" style="flex:1;min-width:160px"><input id="hprice" placeholder="Price in Equicoins, blank = on request" aria-label="Price" style="flex:1;min-width:200px">' +
+			(deactivated.length ? '<select id="hsource" aria-label="Deactivated account"><option value="">Not a deactivated account</option>' + deactivated.map((u) => '<option value="' + u.id + '">' + esc(u.screen_name) + " (deactivated " + esc(when(u.deactivated_at)) + ")</option>").join("") + "</select>" : "") +
+			'<button class="btn primary" id="hcreate">List handle</button></div><p class="dim small">Pick the deactivated account when the handle is theirs, so the sale frees it from that account.</p></div>' +
+			"<h2>Listings</h2>" + (listings.length ? '<div class="scroll"><table class="table"><tr><th>Handle</th><th>Price</th><th>Status</th><th>Seller</th><th>Only for</th><th>From</th></tr>' + listings.map((l) => "<tr><td>@" + esc(l.handle) + "</td><td>" + esc(price(l.price_cents)) + "</td><td>" + esc(l.status) + (l.approved ? "" : " · unapproved") + "</td><td>" + esc(l.seller || "—") + "</td><td>" + esc(l.only_for || "—") + "</td><td>" + esc(l.source || "—") + "</td></tr>").join("") + "</table></div>" : '<div class="empty">No listings yet.</div>') +
+			"<h2>Requests</h2>" + (requests.length ? requests.map((r) => '<div class="card split" style="margin-bottom:8px"><span><b>@' + esc(r.handle) + "</b> <span class=\"dim small\">asked by @" + esc(r.requester) + " · " + esc(r.status) + (r.note ? " · " + esc(r.note) : "") + '</span></span>' + (r.status === "pending" ? '<span class="row"><button class="btn" data-approve="' + r.id + '">Approve</button><button class="btn danger" data-deny="' + r.id + '">Deny</button></span>' : "") + "</div>").join("") : '<div class="empty">No requests.</div>') +
+			"<h2>Sales</h2>" + (sales.length ? '<div class="scroll"><table class="table"><tr><th>Handle</th><th>Buyer</th><th>Seller</th><th>Price</th><th>When</th></tr>' + sales.map((x) => "<tr><td>@" + esc(x.handle) + "</td><td>@" + esc(x.buyer) + "</td><td>" + esc(x.seller || "—") + "</td><td>" + esc(price(x.price_cents)) + "</td><td>" + esc(when(x.created_at)) + "</td></tr>").join("") + "</table></div>" : '<div class="empty">No sales yet.</div>');
+		$("#hcreate").onclick = () => act(() => api("createHandleListing", { handle: $("#hhandle").value, price: $("#hprice").value, source_user_id: $("#hsource") ? $("#hsource").value : "" }), "Listed").then(route);
+		main.querySelectorAll("[data-approve]").forEach((b) => b.onclick = () => act(() => api("decideHandleRequest", { id: b.dataset.approve, decision: "approve" }), "Approved").then(route));
+		main.querySelectorAll("[data-deny]").forEach((b) => b.onclick = () => act(() => api("decideHandleRequest", { id: b.dataset.deny, decision: "deny" }), "Denied").then(route));
+	},
+
+	async "cluck-updates"(main) {
+		const s = await api("cluckUpdateStatus");
+		const last = s.last;
+		const stateText = { pending: "Waiting for the updater (it checks about once a minute)", running: "Running now", done: "Done", failed: "Failed" };
+		main.innerHTML = "<h1>Cluck updates</h1>" +
+			'<p class="dim">Drop a shell script (.sh) here and it runs in the checkout on the host — the folder this stack was started from — then the app rebuilds itself. The script runs with that folder as its working directory and can change anything in it, so this page is superadmin-only: a script here is the same trust as running it by hand on the server.</p>' +
+			(!s.runs.length && !last ? '<div class="box" style="margin-bottom:16px"><p>Nothing has run yet. Scripts only run while the stack is started with the updater switched on: <span class="code">docker compose --profile updater up -d</span> on the server. Without it, a script you send just waits here.</p></div>' : "") +
+			(last ? '<div class="box" style="margin-bottom:16px"><h2>' + esc(last.file) + '</h2><p class="small dim">' + esc(stateText[last.state] || last.state) + (last.by ? " · sent by @" + esc(last.by) : "") + (last.exit_code != null ? " · exit code " + last.exit_code : "") + (last.head ? " · now at commit " + esc(last.head) : "") + (last.finished_at ? " · finished " + esc(when(last.finished_at)) : "") + '</p>' +
+				(last.log_tail ? '<pre style="white-space:pre-wrap;max-height:300px;overflow:auto">' + esc(last.log_tail) + "</pre>" : '<p class="dim small">No log yet.</p>') +
+				'<button class="btn" id="cu-refresh">Refresh</button></div>' : "") +
+			(s.superadmin ? '<div class="box"><h2>Send a script</h2>' +
+				'<div id="cu-drop" style="border:2px dashed var(--line);border-radius:12px;padding:24px;text-align:center;margin-bottom:12px">Drop a .sh file here, or <label class="btn">Choose a file<input id="cu-file" type="file" accept=".sh,text/x-shellscript" hidden></label></div>' +
+				'<p class="small dim" id="cu-chosen">No file chosen.</p>' +
+				'<div class="row"><input id="cu-name" placeholder="Type the file name back to confirm" aria-label="Type the file name back" style="flex:1;min-width:220px"><label class="row"><input type="checkbox" id="cu-confirm"> I understand this script runs on the server</label><button class="btn primary" id="cu-send" disabled>Run it</button></div></div>'
+			: '<div class="box"><p>Only a superadmin can send a script. You can watch runs here, but sending is theirs.</p></div>');
+		const refresh = $("#cu-refresh");
+		if (refresh) refresh.onclick = () => route();
+		if (last && (last.state === "pending" || last.state === "running")) setTimeout(() => { if (location.hash.startsWith("#cluck-updates")) route(); }, 10000);
+		if (!s.superadmin) return;
+		let content = null, filename = "";
+		const chosen = $("#cu-chosen"), send = $("#cu-send"), nameInput = $("#cu-name"), confirmBox = $("#cu-confirm");
+		const sync = () => { send.disabled = !(content != null && confirmBox.checked && nameInput.value === filename); };
+		const take = async (file) => {
+			if (!file) return;
+			filename = file.name;
+			content = await file.text();
+			chosen.textContent = filename + " · " + Math.ceil(content.length / 1024) + " KB";
+			nameInput.value = "";
+			sync();
+		};
+		$("#cu-file").onchange = (e) => take(e.target.files[0]);
+		const drop = $("#cu-drop");
+		drop.ondragover = (e) => { e.preventDefault(); drop.style.borderColor = "var(--blue)"; };
+		drop.ondragleave = () => { drop.style.borderColor = ""; };
+		drop.ondrop = (e) => { e.preventDefault(); drop.style.borderColor = ""; take(e.dataTransfer.files[0]); };
+		nameInput.oninput = sync;
+		confirmBox.onchange = sync;
+		send.onclick = () => act(() => api("submitCluckScript", { filename, content, confirm: confirmBox.checked, confirm_name: nameInput.value }), "Script sent — the updater picks it up within about a minute").then(route);
 	},
 
 	async permissions(main) {

@@ -34,6 +34,7 @@ import { CardError, deleteCard, listCards, saveCard } from "./explore-cards";
 import { mailEnabled, mailFrom, sendMail, validEmail } from "./mail";
 import { mailDigests } from "./mail-digest";
 import { toolActions } from "./admin-tools";
+import { businessActions } from "./business-admin";
 import { stickerActions } from "./stickers";
 import { oauthAppActions } from "./oauth-admin";
 import { hashflagActions } from "./hashflags";
@@ -1152,6 +1153,7 @@ const ACTIONS: Record<string, Action> = {
 };
 
 Object.assign(ACTIONS, toolActions);
+Object.assign(ACTIONS, businessActions);
 Object.assign(ACTIONS, stickerActions);
 Object.assign(ACTIONS, oauthAppActions);
 Object.assign(ACTIONS, hashflagActions);
@@ -1166,7 +1168,7 @@ for (const [key, p] of Object.entries(PERMISSIONS))
 		if (ACTIONS[name]?.role !== p.role) throw new Error(`Staff permission ${key}: ${name} ${ACTIONS[name] ? `needs ${ACTIONS[name].role}, not ${p.role}` : "is no action"}.`);
 
 const READS = new Set(
-	"ads federation platforms mail cards topics me staffPermissions stats users user orgs affiliates posts reports invites settings audit badges labels staffNotes staffMessages appeals handleHistory userSessions blockedNameAccounts articles media mediaAccount operations heldIdentities updateStatus health security backups archiveImports client checkClient errors inviteTree featureSwitches hashflags oauthApps stickers automodScan money".split(
+	"ads federation platforms mail cards topics me staffPermissions stats users user orgs affiliates posts reports invites settings audit badges labels staffNotes staffMessages appeals handleHistory userSessions blockedNameAccounts articles media mediaAccount operations heldIdentities updateStatus health security backups archiveImports client checkClient errors inviteTree featureSwitches hashflags oauthApps stickers automodScan money supportTickets handleListings cluckUpdateStatus".split(
 		" ",
 	),
 );
