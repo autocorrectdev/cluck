@@ -172,6 +172,9 @@ const FRAMED = `(function(){
 		if(u.origin!==location.origin){e.preventDefault();window.open(u.href,"_blank","noopener");return}
 		if(u.pathname.indexOf("/account/")===0&&!a.hasAttribute("data-home"))return;
 		e.preventDefault();
+		// our top-level pages are documents of their own: the client's router
+		// has no screen for them and would show its not-found page instead
+		if(["/jobs","/handles","/giveaways","/business","/ads-manager","/money-console"].indexOf(u.pathname)>=0){top.location.assign(u.pathname+u.search+u.hash);return}
 		var index=location.pathname==="/account/"||location.pathname==="/account";
 		// back from one of our pages opens the Xitter settings list in this frame:
 		// moving the client to /settings/xitter alone leaves it on the same

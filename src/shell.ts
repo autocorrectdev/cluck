@@ -14,7 +14,7 @@ import { STICKER_PICKER_CSS, STICKER_PICKER_SCRIPT } from "./sticker-picker";
 import { PASSKEY_SCRIPT } from "./passkeys";
 import { DOUG_SCRIPT } from "./doug";
 import { PIRATE_SCRIPT } from "./pirate";
-import { FORGOT_SCRIPT, FRESH_SCRIPT, type MenuLink, TIDY_SCRIPT, hideCss, tidyData } from "./tidy";
+import { FORGOT_SCRIPT, FRESH_SCRIPT, TOPNAV_SCRIPT, type MenuLink, TIDY_SCRIPT, hideCss, tidyData } from "./tidy";
 import { POST_CONTEXT_SCRIPT } from "./post-context";
 import { ERROR_SCRIPT } from "./errors";
 import { BADGES_SCRIPT } from "./badges";
@@ -314,6 +314,7 @@ const BOOT_SCRIPTS = (signedIn: boolean) =>
 ${TIDY_SCRIPT}
 ${FRESH_SCRIPT}
 ${FORGOT_SCRIPT}
+${TOPNAV_SCRIPT}
 ${signedIn ? "" : PASSKEY_SCRIPT}
 ${CAP_SCRIPT}
 ${PRONOUNS_SCRIPT}

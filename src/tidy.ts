@@ -38,9 +38,10 @@ const BY_FEATURE: Record<Feature, string[]> = {
 	business: links("/i/verified-orgs-signup"),
 };
 
-// never offered: ads, x.com's help and footer pages, paid partnerships, jobs
+// never offered: ads, x.com's help and footer pages, paid partnerships.
+// (/jobs is not here any more: it is this instance's own jobs page, and
+// TOPNAV_SCRIPT below makes the client's Jobs links load it for real.)
 const ALWAYS = [
-	...links("/jobs"),
 	...ids("contentDisclosureButton", "ProfessionalButton_Switch_To_Professional", "google_sign_in_container", "apple_sign_in_button"),
 	'[data-testid="toolBar"] [data-testid="ScrollSnap-List"] > [role="presentation"]:has([data-testid="contentDisclosureButton"])',
 	'a[href^="https://ads.x.com"]',
@@ -128,7 +129,9 @@ export async function menuLinks(userId: string): Promise<MenuLink[]> {
 		coalesce(u.verified_type in ('business', 'government', 'government_individual'), false) as gold, u.role
 		from users u where u.id = ${userId}::bigint`;
 	if (u?.org) links.push({ href: "/account/organisation", text: "Organisation", description: "Manage affiliates, or answer an organisation that asked to add you.", icon: BUILDING, where: "both" });
-	if (u?.org) links.push({ href: "/account/business", text: "Business", description: "Analytics, jobs, radar and priority support for your organisation.", icon: STATS, where: "both" });
+	if (u?.org) links.push({ href: "/business", text: "Business", description: "Analytics, jobs, radar and priority support for your organisation.", icon: STATS, where: "both" });
+	if (u?.org) links.push({ href: "/ads-manager", text: "Ads Manager", description: "Campaigns, performance and billing for your organisation's ads.", icon: MEGAPHONE, viewBox: "0 -960 960 960", where: "both" });
+	links.push({ href: "/giveaways", text: "Giveaways", description: "Catch a giveaway and win Equicoins.", icon: MONEY_ICON, where: "both" });
 	if (u?.gold) links.push({ href: "/account/decor", text: "Profile decor", description: "Dress your profile with a theme, background and avatar frame from Steam.", icon: PALETTE, viewBox: "0 -960 960 960", where: "settings" });
 	links.push({ href: "/account/post-details", text: "Post details", description: "Show reposts, quotes and likes on a row of their own, as Twitter did.", icon: STATS, where: "settings" });
 	links.push({ href: "/account/labels", text: "Labels and checkmarks", description: "Hide parody labels, checkmarks or ads.", icon: MASK, where: "settings" });
@@ -264,6 +267,25 @@ export const FORGOT_SCRIPT = `(function(){
 			}
 			el=el.parentElement;
 		}
+	},true);
+})();`;
+
+// Our top-level pages (/jobs, /handles, the consoles, /giveaways) are real
+// documents, not client screens: the client's router answers its own paths
+// and shows "page doesn't exist" for anything else, so a click on one of
+// these must load the page outright instead of routing inside the client.
+// This is also the /jobs fix: the route and handler were fine, but every
+// in-app path to them went through the client's router (or, from a framed
+// account page, through __xitterGo), which has no such screen.
+export const TOPNAV_SCRIPT = `(function(){
+	var TOP=["/jobs","/handles","/giveaways","/business","/ads-manager","/money-console"];
+	document.addEventListener("click",function(e){
+		var a=e.target.closest&&e.target.closest("a[href]");
+		if(!a||e.button||e.metaKey||e.ctrlKey||e.shiftKey||a.target==="_blank")return;
+		var u=new URL(a.href,location.href);
+		if(u.origin!==location.origin||TOP.indexOf(u.pathname)<0)return;
+		e.preventDefault();e.stopPropagation();
+		location.assign(u.pathname+u.search+u.hash);
 	},true);
 })();`;
 

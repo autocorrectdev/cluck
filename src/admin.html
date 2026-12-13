@@ -792,19 +792,70 @@ const RENDER = {
 	},
 
 	async handles(main) {
-		const { listings, requests, sales, deactivated } = await api("handleListings");
+		const { listings, requests, sales, deactivated, stats, auctions, reservations } = await api("handleListings");
 		const price = (c) => c == null ? "on request" : "$" + (Number(c) / 100).toLocaleString("en-US", { minimumFractionDigits: 2 });
+		const ago = (d) => { const s = Math.max(0, Math.floor((Date.now() - new Date(d).getTime()) / 1000)); if (s < 3600) return Math.floor(s / 60) + "m old"; if (s < 86400) return Math.floor(s / 3600) + "h old"; return Math.floor(s / 86400) + "d old"; };
+		const left = (d) => { const s = Math.floor((new Date(d).getTime() - Date.now()) / 1000); if (s <= 0) return "due"; if (s < 3600) return Math.floor(s / 60) + "m left"; if (s < 86400) return Math.floor(s / 3600) + "h left"; return Math.floor(s / 86400) + "d left"; };
 		main.innerHTML = "<h1>Handle marketplace</h1>" +
-			'<p class="dim">Handles sold for Equicoins at <span class="code">/handles</span>. Listing a deactivated account\'s handle is the approval to release it: nothing is freed until someone buys it, and active accounts are never listed.</p>' +
+			'<p class="dim">Handles sold for Equicoins at <span class="code">/handles</span>, which has its own console now; this page is the full management surface. Listing a deactivated account\'s handle is the approval to release it: nothing is freed until someone buys it, and active accounts are never listed.</p>' +
+			cards([["Live listings", stats.live_listings], ["Active auctions", stats.active_auctions], ["Pending requests", stats.pending_requests], ["Reserved (30-day holds)", stats.reserved], ["Sales volume, all time", price(stats.sales_all)], ["Sales volume, 30 days", price(stats.sales_30)], ["Commission, all time", price(stats.commission_all)], ["Commission, 30 days", price(stats.commission_30)]]) +
+			'<div class="box" style="margin:16px 0"><h2>Handle lookup</h2><div class="row"><input id="hlk" placeholder="@handle" aria-label="Handle to look up" style="flex:1;min-width:160px"><button class="btn" id="hlkgo">Look up</button></div><div id="hlkout" style="margin-top:10px"></div></div>' +
 			'<div class="box" style="margin-bottom:16px"><h2>New listing</h2><div class="row"><input id="hhandle" placeholder="@handle" aria-label="Handle" style="flex:1;min-width:160px"><input id="hprice" placeholder="Price in Equicoins, blank = on request" aria-label="Price" style="flex:1;min-width:200px">' +
 			(deactivated.length ? '<select id="hsource" aria-label="Deactivated account"><option value="">Not a deactivated account</option>' + deactivated.map((u) => '<option value="' + u.id + '">' + esc(u.screen_name) + " (deactivated " + esc(when(u.deactivated_at)) + ")</option>").join("") + "</select>" : "") +
 			'<button class="btn primary" id="hcreate">List handle</button></div><p class="dim small">Pick the deactivated account when the handle is theirs, so the sale frees it from that account.</p></div>' +
-			"<h2>Listings</h2>" + (listings.length ? '<div class="scroll"><table class="table"><tr><th>Handle</th><th>Price</th><th>Status</th><th>Seller</th><th>Only for</th><th>From</th></tr>' + listings.map((l) => "<tr><td>@" + esc(l.handle) + "</td><td>" + esc(price(l.price_cents)) + "</td><td>" + esc(l.status) + (l.approved ? "" : " · unapproved") + "</td><td>" + esc(l.seller || "—") + "</td><td>" + esc(l.only_for || "—") + "</td><td>" + esc(l.source || "—") + "</td></tr>").join("") + "</table></div>" : '<div class="empty">No listings yet.</div>') +
-			"<h2>Requests</h2>" + (requests.length ? requests.map((r) => '<div class="card split" style="margin-bottom:8px"><span><b>@' + esc(r.handle) + "</b> <span class=\"dim small\">asked by @" + esc(r.requester) + " · " + esc(r.status) + (r.note ? " · " + esc(r.note) : "") + '</span></span>' + (r.status === "pending" ? '<span class="row"><button class="btn" data-approve="' + r.id + '">Approve</button><button class="btn danger" data-deny="' + r.id + '">Deny</button></span>' : "") + "</div>").join("") : '<div class="empty">No requests.</div>') +
-			"<h2>Sales</h2>" + (sales.length ? '<div class="scroll"><table class="table"><tr><th>Handle</th><th>Buyer</th><th>Seller</th><th>Price</th><th>When</th></tr>' + sales.map((x) => "<tr><td>@" + esc(x.handle) + "</td><td>@" + esc(x.buyer) + "</td><td>" + esc(x.seller || "—") + "</td><td>" + esc(price(x.price_cents)) + "</td><td>" + esc(when(x.created_at)) + "</td></tr>").join("") + "</table></div>" : '<div class="empty">No sales yet.</div>');
+			"<h2>Listings</h2>" + '<div class="bar"><input id="hlq" placeholder="Search listings" style="flex:1;min-width:160px"><select id="hlf" aria-label="Filter by status"><option value="">All statuses</option><option value="listed">listed</option><option value="reserved">reserved</option><option value="sold">sold</option></select></div><div id="hlistings"></div>' +
+			"<h2>Deactivated pool</h2>" + '<div class="bar"><input id="hdq" placeholder="Search the pool" style="flex:1;min-width:160px"></div><div id="hpool"></div>' +
+			"<h2>Requests</h2>" + (requests.length ? requests.map((r) => '<div class="card split" style="margin-bottom:8px"><span><b>@' + esc(r.handle) + "</b> <span class=\"dim small\">asked by @" + esc(r.requester) + " · " + esc(r.status) + (Number(r.offer_cents) ? " · offer " + esc(price(r.offer_cents)) + " escrowed" : "") + (Number(r.fee_cents) ? " · fee " + esc(price(r.fee_cents)) : "") + " · target: " + (r.target ? "@" + esc(r.target) + (r.target_active ? " (active owner decides)" : " (deactivated)") : "admin queue") + " · " + ago(r.created_at) + (r.status === "pending" && r.expires_at ? " · expires in " + left(r.expires_at) : "") + (r.note ? " · " + esc(r.note) : "") + '</span></span>' + (r.status === "pending" ? '<span class="row"><button class="btn" data-approve="' + r.id + '">Approve</button><button class="btn danger" data-deny="' + r.id + '">Deny</button></span>' : "") + "</div>").join("") : '<div class="empty">No requests.</div>') +
+			"<h2>Auctions</h2>" + '<div class="box" style="margin-bottom:12px"><div class="row"><input id="ahandle" placeholder="@handle" aria-label="Auction handle" style="flex:1;min-width:140px"><input id="astart" placeholder="Starting bid ($)" aria-label="Starting bid" style="flex:1;min-width:140px"><input id="ahours" type="number" value="48" min="1" max="720" aria-label="Hours" style="width:110px"><button class="btn primary" id="acreate">Start auction</button></div></div>' +
+			(auctions.length ? auctions.map((a) => { const due = a.status === "open" && new Date(a.ends_at).getTime() <= Date.now(); return '<div class="card" style="margin-bottom:8px"><span><b>@' + esc(a.handle) + "</b> <span class=\"dim small\">" + (due ? "ended — settles on the next marketplace view" : esc(a.status)) + " · starts " + esc(price(a.start_cents)) + (a.high_bid_cents != null ? " · high bid " + esc(price(a.high_bid_cents)) + " by @" + esc(a.high_bidder || "") : " · no bids") + (a.status === "open" ? " · " + left(a.ends_at) : "") + '</span></span>' + (a.bids && a.bids.length ? '<div class="list">' + a.bids.map((b) => '<p class="small dim">@' + esc(b.bidder) + " — " + esc(price(b.amount)) + " · " + esc(when(b.at)) + (b.refunded ? " · refunded" : "") + "</p>").join("") + "</div>" : "") + (a.status === "open" && !due ? '<div class="row" style="margin-top:8px"><button class="btn danger" data-acancel="' + a.id + '">Cancel and refund</button></div>' : "") + "</div>"; }).join("") : '<div class="empty">No auctions.</div>') +
+			"<h2>Reservations</h2>" + (reservations.length ? '<div class="scroll"><table class="table"><tr><th>Handle</th><th>Reserved for</th><th>From seller</th><th>Frees up</th><th></th></tr>' + reservations.map((r) => "<tr><td>@" + esc(r.handle) + "</td><td>" + (r.only_for ? "@" + esc(r.only_for) : "—") + "</td><td>" + (r.seller ? "@" + esc(r.seller) : "—") + "</td><td>" + esc(when(r.expires_at)) + " (" + left(r.expires_at) + ')</td><td><button class="btn danger" data-release="' + r.id + '">Release early</button></td></tr>').join("") + "</table></div>" : '<div class="empty">No handles in their reserve window.</div>') +
+			"<h2>Sales</h2>" + '<div class="bar"><input id="hsq" placeholder="Filter by handle" style="flex:1;min-width:160px"><select id="hsd" aria-label="Date range"><option value="0">All time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select><button class="btn" id="hcsv">Export CSV</button></div><div id="hsales"></div>';
+		const renderListings = () => {
+			const q = $("#hlq").value.trim().toLowerCase(), f = $("#hlf").value;
+			const rows = listings.filter((l) => (!q || l.handle.toLowerCase().includes(q)) && (!f || l.status === f));
+			$("#hlistings").innerHTML = rows.length ? '<div class="scroll"><table class="table"><tr><th>Handle</th><th>Price</th><th>Status</th><th>Seller</th><th>Only for</th><th>From</th><th></th></tr>' + rows.map((l) => "<tr><td>@" + esc(l.handle) + '</td><td>' + (l.status !== "sold" ? '<span class="row"><input data-price="' + l.id + '" value="' + (l.price_cents == null ? "" : (Number(l.price_cents) / 100)) + '" placeholder="on request" style="width:100px"><button class="btn" data-psave="' + l.id + '">Save</button></span>' : esc(price(l.price_cents))) + "</td><td>" + esc(l.status) + (l.approved ? "" : " · unapproved") + "</td><td>" + esc(l.seller || "—") + "</td><td>" + esc(l.only_for || "—") + "</td><td>" + esc(l.source || "—") + "</td><td>" + (l.status !== "sold" ? '<button class="btn danger" data-remove="' + l.id + '">Remove</button>' : "") + "</td></tr>").join("") + "</table></div>" : '<div class="empty">No listings match.</div>';
+			$("#hlistings").querySelectorAll("[data-psave]").forEach((b) => b.onclick = () => act(() => api("editHandleListing", { id: b.dataset.psave, price: $("#hlistings").querySelector('[data-price="' + b.dataset.psave + '"]').value }), "Price saved").then(route));
+			$("#hlistings").querySelectorAll("[data-remove]").forEach((b) => b.onclick = async () => { if (!(await ask("Remove this listing? The handle goes back to how it was."))) return; act(() => api("removeHandleListing", { id: b.dataset.remove }), "Removed").then(route); });
+		};
+		const renderPool = () => {
+			const q = $("#hdq").value.trim().toLowerCase();
+			const rows = deactivated.filter((u) => !q || u.screen_name.toLowerCase().includes(q));
+			$("#hpool").innerHTML = rows.length ? '<div class="scroll"><table class="table"><tr><th>Handle</th><th>Name</th><th>Deactivated</th><th></th></tr>' + rows.map((u) => "<tr><td>@" + esc(u.screen_name) + "</td><td>" + esc(u.name || "") + "</td><td>" + esc(when(u.deactivated_at)) + '</td><td><button class="btn" data-pool="' + u.id + '" data-handle="' + esc(u.screen_name) + '">List for sale</button></td></tr>').join("") + "</table></div>" : '<div class="empty">No releasable handles match.</div>';
+			$("#hpool").querySelectorAll("[data-pool]").forEach((b) => b.onclick = async () => { const p = window.prompt("Price in Equicoins for @" + b.dataset.handle + "? Blank means price on request.", ""); if (p === null) return; act(() => api("createHandleListing", { handle: b.dataset.handle, price: p, source_user_id: b.dataset.pool }), "Listed").then(route); });
+		};
+		const renderSales = () => {
+			const q = $("#hsq").value.trim().toLowerCase(), days = Number($("#hsd").value);
+			const rows = sales.filter((x) => (!q || x.handle.toLowerCase().includes(q)) && (!days || new Date(x.created_at).getTime() > Date.now() - days * 864e5));
+			$("#hsales").innerHTML = rows.length ? '<div class="scroll"><table class="table"><tr><th>Handle</th><th>Buyer</th><th>Seller</th><th>Price</th><th>Commission</th><th>When</th></tr>' + rows.map((x) => "<tr><td>@" + esc(x.handle) + "</td><td>@" + esc(x.buyer) + "</td><td>" + esc(x.seller || "—") + "</td><td>" + esc(price(x.price_cents)) + "</td><td>" + esc(price(x.commission_cents)) + "</td><td>" + esc(when(x.created_at)) + "</td></tr>").join("") + "</table></div>" : '<div class="empty">No sales match.</div>';
+			return rows;
+		};
+		renderListings(); renderPool(); renderSales();
+		$("#hlq").oninput = renderListings;
+		$("#hlf").onchange = renderListings;
+		$("#hdq").oninput = renderPool;
+		$("#hsq").oninput = renderSales;
+		$("#hsd").onchange = renderSales;
+		$("#hcsv").onclick = () => {
+			const rows = renderSales();
+			const cell = (v) => '"' + String(v ?? "").replace(/"/g, '""') + '"';
+			const csv = [["handle", "buyer", "seller", "price_cents", "commission_cents", "when"].join(","), ...rows.map((x) => [x.handle, x.buyer, x.seller || "", x.price_cents, x.commission_cents, x.created_at].map(cell).join(","))].join("\n");
+			const a = document.createElement("a");
+			a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+			a.download = "handle-sales.csv";
+			a.click();
+			URL.revokeObjectURL(a.href);
+		};
+		$("#hlkgo").onclick = () => act(async () => {
+			const d = await api("handleLookup", { handle: $("#hlk").value });
+			$("#hlkout").innerHTML = '<p><b>@' + esc(d.handle) + "</b> — " + esc(d.state) + (d.owner ? " · owned by <b>" + esc(d.owner.name || "") + "</b> (@" + esc(d.owner.screen_name) + ", " + esc(d.owner.status) + (d.owner.deactivated_at ? ", deactivated " + esc(when(d.owner.deactivated_at)) : "") + ")" : "") + (d.listing ? " · listed at " + esc(price(d.listing.price_cents)) + (d.listing.only_for ? " for @" + esc(d.listing.only_for) : "") + (d.listing.expires_at ? " until " + esc(when(d.listing.expires_at)) : "") : "") + (d.auction ? " · at auction, high bid " + esc(price(d.auction.high_bid_cents)) + ", ends " + esc(when(d.auction.ends_at)) : "") + "</p>" +
+				(d.history.length ? '<div class="list">' + d.history.map((h) => '<p class="small dim">Sold ' + esc(when(h.created_at)) + " for " + esc(price(h.price_cents)) + " to @" + esc(h.buyer) + (h.seller ? " from @" + esc(h.seller) : "") + (h.old_handle ? " (buyer was @" + esc(h.old_handle) + ")" : "") + "</p>").join("") + "</div>" : '<p class="dim small">No past sales.</p>');
+		});
 		$("#hcreate").onclick = () => act(() => api("createHandleListing", { handle: $("#hhandle").value, price: $("#hprice").value, source_user_id: $("#hsource") ? $("#hsource").value : "" }), "Listed").then(route);
+		$("#acreate").onclick = () => act(async () => { const start = $("#astart").value.trim(); const cents = Math.round(Number(start) * 100); if (!(cents > 0)) throw new Error("The starting bid is an amount over $0."); await api("createHandleAuction", { handle: $("#ahandle").value, startCents: cents, hours: Number($("#ahours").value) }); }, "Auction started").then(route);
 		main.querySelectorAll("[data-approve]").forEach((b) => b.onclick = () => act(() => api("decideHandleRequest", { id: b.dataset.approve, decision: "approve" }), "Approved").then(route));
 		main.querySelectorAll("[data-deny]").forEach((b) => b.onclick = () => act(() => api("decideHandleRequest", { id: b.dataset.deny, decision: "deny" }), "Denied").then(route));
+		main.querySelectorAll("[data-acancel]").forEach((b) => b.onclick = async () => { if (!(await ask("Cancel this auction? The high bid is refunded."))) return; act(() => api("cancelHandleAuction", { id: b.dataset.acancel }), "Cancelled").then(route); });
+		main.querySelectorAll("[data-release]").forEach((b) => b.onclick = async () => { if (!(await ask("Release this reservation early? The handle becomes available again."))) return; act(() => api("removeHandleListing", { id: b.dataset.release }), "Released").then(route); });
 	},
 
 	async "cluck-updates"(main) {
@@ -1225,6 +1276,7 @@ const RENDER = {
 
 	async hashflags(main) {
 		const { hashflags } = await api("hashflags");
+		const { org_hashflags } = await api("orgHashflags");
 		const admin = can("createHashflag");
 		const local = (d) => { const x = new Date(d); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 16); };
 		const now = Date.now();
@@ -1260,6 +1312,13 @@ const RENDER = {
 				hashfetti: $("#hf").checked,
 			});
 		}, "Branded hashtag created").then(route);
+		if (org_hashflags.length) {
+			const queue = document.createElement("div");
+			queue.innerHTML = "<h2>Organisation hashflags</h2>" + '<p class="dim">Paid submissions from organisations (Business console). Approving captures the escrowed price and runs the hashflag for 30 days; rejecting refunds the organisation in full.</p>' + org_hashflags.map((o) => '<div class="card split" style="margin-bottom:8px"><span><img alt="" src="data:' + esc(o.emoji_mime) + ";base64," + esc(o.emoji_data) + '" width="24" height="24" style="vertical-align:middle"> <b>#' + esc(o.hashtag) + '</b> <span class="dim small">from ' + esc(o.org_name) + " (@" + esc(o.org_handle) + ") · " + usd(o.price_cents) + " · " + esc(o.status) + " · " + esc(when(o.created_at)) + '</span></span>' + (o.status === "pending" ? '<span class="row"><button class="btn primary" data-orgapprove="' + o.id + '">Approve</button><button class="btn danger" data-orgdeny="' + o.id + '">Reject and refund</button></span>' : "") + "</div>").join("");
+			main.appendChild(queue);
+			queue.querySelectorAll("[data-orgapprove]").forEach((b) => b.onclick = () => act(() => api("decideOrgHashflag", { id: b.dataset.orgapprove, approve: true }), "Approved — hashflag is live").then(route));
+			queue.querySelectorAll("[data-orgdeny]").forEach((b) => b.onclick = () => act(() => api("decideOrgHashflag", { id: b.dataset.orgdeny, approve: false }), "Rejected — refunded").then(route));
+		}
 		main.querySelectorAll("[data-end]").forEach((b) => b.onclick = () => act(() => api("endHashflag", { id: b.dataset.end }), "Ended").then(route));
 		main.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => {
 			if (!(await ask("Delete this branded hashtag?"))) return;
@@ -1315,6 +1374,13 @@ const RENDER = {
 			(admin ? '<button class="btn" id="madj">Apply</button>' : "") + "</div>" +
 			'<div class="box"><h2>Biggest balances</h2>' + (m.top.length ? '<div class="list">' + m.top.map((u, i) => '<p class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:8px"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><span class="dim small">' + (i + 1) + '.</span> <a target="_blank" href="/' + esc(u.screen_name) + '">' + esc(u.name || u.screen_name) + "</a> " + badge(u) + ' <span class="dim small">@' + esc(u.screen_name) + "</span></span><b>" + usd(u.balance) + "</b></p>").join("") + "</div>" : '<p class="dim small">No wallets yet.</p>') + "</div>" +
 			"</div>" +
+			(function () { const es = m.economy_summary || {}; const ev = es.volume || { h24: {}, d7: {}, d30: {} }; const ex = es.escrow || {}; return '<h2 style="margin-top:20px">Economy</h2>' + cards([["Minted by @money, all time", usd(es.mintedAll)], ["Minted, 30 days", usd(es.minted30)], ["Paid to @money, all time", usd(es.houseAll)], ["Burned, all time", usd(es.burnedAll)], ["Ad spend burned, all time", usd(es.adsSpentAll)], ["Volume 24h", usd(ev.h24.sum) + " · " + (ev.h24.count || 0)], ["Volume 7d", usd(ev.d7.sum) + " · " + (ev.d7.count || 0)], ["Volume 30d", usd(ev.d30.sum) + " · " + (ev.d30.count || 0)], ["Locked in escrow", usd(ex.total)]]) + '<p class="dim small">Escrow right now: ads ' + usd(ex.ads) + " · auctions " + usd(ex.auctions) + " · handle requests " + usd(ex.requests) + " · giveaways " + usd(ex.giveaways) + ". The money account (the payments feed account) has an infinite balance: it is kept out of the biggest-balances list above, and its deep economy console lives at /money-console.</p>" +
+			'<div class="box" style="margin-top:12px"><h2>Prices</h2><p class="dim small">The central price list for Cluck Business: branded hashflags, the ads CPM base, the handle request fee and the house commission on handle sales. Every flow keeps the price it started with, so saving never moves money already in flight.</p>' +
+			'<div class="field"><label>Branded hashflag, per 30 days ($)</label><input id="mprice-hashflag" inputmode="decimal" value="' + esc(dollars(m.prices.hashflag_cents)) + '"' + (admin ? "" : " disabled") + '></div>' +
+			'<div class="field"><label>Ads CPM base, per 1,000 views ($)</label><input id="mprice-cpm" inputmode="decimal" value="' + esc(dollars(m.prices.ads_cpm_cents)) + '"' + (admin ? "" : " disabled") + '></div>' +
+			'<div class="field"><label>Handle request fee ($)</label><input id="mprice-fee" inputmode="decimal" value="' + esc(dollars(m.prices.handle_request_fee_cents)) + '"' + (admin ? "" : " disabled") + '></div>' +
+			'<div class="field"><label>Handle sale commission (%)</label><input id="mprice-pct" type="number" min="0" max="100" value="' + esc(m.prices.handle_sale_commission_pct) + '"' + (admin ? "" : " disabled") + '></div>' +
+			(admin ? '<button class="btn primary" id="mprice-save">Save prices</button>' : "") + "</div>"; })() +
 			'<section style="margin-top:20px"><h2>Shop</h2><p class="dim">Sell custom badges and announcement slots for Equicoins. Purchases are charged while pending. Staff approval delivers the item; rejecting a request refunds it.</p>' +
 			'<div class="box" style="margin-top:12px"><label class="row"><input type="checkbox" id="shopOn"' + (m.shop.enabled ? " checked" : "") + (admin ? "" : " disabled") + '> Equicoins shop is open</label>' +
 			(m.shop.announcement && m.shop.announcement.text ? '<p class="row" style="margin-top:10px"><span class="dim small">Paid announcement up now: “' + esc(m.shop.announcement.text) + '”</span>' + (admin ? '<button class="btn" id="shopAnnOff">Take down</button>' : "") + "</p>" : "") +
@@ -1336,6 +1402,7 @@ const RENDER = {
 						(r.reversed_at ? '<span class="pill suspended">reversed</span>' : admin ? '<button class="btn danger" data-rev="' + esc(r.id) + '">Reverse</button>' : "") + "</td></tr>").join("") + "</table>"
 				: '<div class="empty">No payments' + (q ? " for @" + esc(q) : "") + ".</div>") + "</div>";
 		const again = () => this.money(main, $("#mq").value);
+		if ($("#mprice-save")) $("#mprice-save").onclick = () => act(() => api("savePrices", { hashflag: $("#mprice-hashflag").value, ads_cpm: $("#mprice-cpm").value, handle_request_fee: $("#mprice-fee").value, handle_sale_commission_pct: Number($("#mprice-pct").value) }), "Prices saved").then(again);
 		if ($("#shopOn")) $("#shopOn").onchange = () => act(() => api("saveShop", { enabled: $("#shopOn").checked }), "Shop setting saved").then(again);
 		if ($("#shopAnnOff")) $("#shopAnnOff").onclick = async () => {
 			if (!(await ask("Take the paid announcement down? The buyer keeps what they paid."))) return;

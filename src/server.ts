@@ -21,7 +21,9 @@ import { backupPath, startBackups } from "./backups";
 import { startUpdateChecks } from "./update-check";
 import { memberInvitesRoute } from "./member-invites";
 import { orgRoute } from "./org-manage";
-import { businessRoute, handlesPage, jobsPage } from "./business";
+import { jobsPage } from "./business";
+import { adsApi, businessApi, consolePage, giveawaysApi, giveawaysPage, handlesApi, moneyApi } from "./consoles";
+import { startBusinessSummaries } from "./orgbiz";
 import { menuLinks } from "./tidy";
 import { isPlayerPage, playerPage } from "./player-card";
 import { chatMediaRoute, chatSocket, juiceboxProxy, socketUser } from "./chat";
@@ -112,7 +114,7 @@ const MIME: Record<string, string> = {
 // The client also calls outside services on its own (grok.com checkout, ads
 // measurement). Requests from the page may only reach this instance.
 const SETTINGS_PAGES = new Set(
-	["apps", "invites", "organisation", "business", "decor", "theme", "decoration", "automation", "notices", "instances", "passkeys", "import", "migrate", "api", "notes/appeals", "email", "2fa", "merchant", "gifs", "post-details", "labels", "guests", "client"].map((s) => `/account/${s}`),
+	["apps", "invites", "organisation", "decor", "theme", "decoration", "automation", "notices", "instances", "passkeys", "import", "migrate", "api", "notes/appeals", "email", "2fa", "merchant", "gifs", "post-details", "labels", "guests", "client"].map((s) => `/account/${s}`),
 );
 
 const PAGE_CSP = "connect-src 'self' blob: data:; font-src 'self'";
@@ -675,9 +677,21 @@ async function route(req: Request): Promise<Response | undefined> {
 	if ((p === "/account/import" || p === "/account/import/upload") && viewer) return importRoute(req, url, viewer);
 	if (p === "/account/decoration" && viewer) return decorationRoute(req, viewer);
 	if (p === "/account/organisation" && viewer) return orgRoute(req, viewer);
-	if (p === "/account/business" && viewer) return businessRoute(req, viewer, url);
+	// Cluck Business v2 consoles: standalone pages with JSON APIs, above the
+	// /i/xitter catch-all like every other route here. The old framed
+	// dashboard address sends people to the console instead.
+	if (p === "/account/business") return Response.redirect("/business", 302);
+	if (p === "/business") return consolePage(req, viewer ?? null, "business-console.html", "Business");
+	if (p.startsWith("/business/api/")) return businessApi(req, viewer ?? null, p.slice("/business/api/".length));
 	if (p === "/jobs") return jobsPage(req, viewer ?? null);
-	if (p === "/handles") return handlesPage(req, viewer ?? null);
+	if (p === "/handles") return consolePage(req, viewer ?? null, "handles-console.html", "Handles");
+	if (p.startsWith("/handles/api/")) return handlesApi(req, viewer ?? null, p.slice("/handles/api/".length));
+	if (p === "/ads-manager") return consolePage(req, viewer ?? null, "ads-console.html", "Ads Manager");
+	if (p.startsWith("/ads-manager/api/")) return adsApi(req, viewer ?? null, p.slice("/ads-manager/api/".length));
+	if (p === "/money-console") return consolePage(req, viewer ?? null, "money-console.html", "Money");
+	if (p.startsWith("/money-console/api/")) return moneyApi(req, viewer ?? null, p.slice("/money-console/api/".length));
+	if (p === "/giveaways") return giveawaysPage(req);
+	if (p.startsWith("/giveaways/api/")) return giveawaysApi(req, viewer ?? null, p.slice("/giveaways/api/".length));
 	if (p === "/account/decor" && viewer) return decorRoute(req, viewer);
 	if (p === "/account/theme" && viewer) return themeRoute(req, viewer);
 	if (p === "/account/font" && viewer) return fontRoute(req, viewer);
@@ -782,6 +796,7 @@ const server = Bun.serve({
 startScheduler();
 await startFederation();
 startMailDigests();
+startBusinessSummaries();
 startBackups();
 startUpdateChecks();
 startPush();
