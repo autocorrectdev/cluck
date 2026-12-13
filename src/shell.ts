@@ -15,7 +15,6 @@ import { PASSKEY_SCRIPT } from "./passkeys";
 import { DOUG_SCRIPT } from "./doug";
 import { PIRATE_SCRIPT } from "./pirate";
 import { FORGOT_SCRIPT, FRESH_SCRIPT, GODMODE_SCRIPT, TOPNAV_SCRIPT, type MenuLink, TIDY_SCRIPT, hideCss, tidyData } from "./tidy";
-import { superadminNameHere } from "./superadmins";
 import { POST_CONTEXT_SCRIPT } from "./post-context";
 import { ERROR_SCRIPT } from "./errors";
 import { BADGES_SCRIPT } from "./badges";
@@ -186,22 +185,20 @@ const longPostSwitches = (user: User | null) => ({
 	longform_notetweets_composition_without_claims_enabled: { value: true },
 	longform_notetweets_max_weighted_character_length: { value: postLimitFor(user?.verified_type) },
 });
-// the build's, then Xitter's, then an admin's; the long-post limit is the viewer's own
-const clientSwitches = (config: Record<string, unknown>, user: User | null = null) => {
-	const merged = {
-		...Object.fromEntries(Object.entries(config ?? {}).filter(([k]) => !HOST_SWITCHES.includes(k))),
-		...ownSwitches(),
-		...overrideSwitches(),
-		...longPostSwitches(user),
-	};
-	// godmode accounts get every boolean feature switch ON (feature 14);
-	// valued switches (limits, strings) keep their values — the post-length
-	// one is already the account's own via longPostSwitches
-	if (user && superadminNameHere(user.screen_name))
-		for (const [k, v] of Object.entries(merged))
-			if (v && typeof v === "object" && (v as { value?: unknown }).value === false) merged[k] = { value: true };
-	return merged;
-};
+// the build's, then Xitter's, then an admin's; the long-post limit is the viewer's own.
+// No blanket superadmin flip: godmode used to force every false boolean
+// switch true for superadmin viewers (feature 14), which also switched on
+// client surfaces Xitter has no backend for — including Conferences, a
+// full-screen dead end with no way back that stranded the root account on
+// every device (Dec 13, 2026). Superadmins get the same switches as
+// everyone; turning a specific switch on is what the Admin > Feature
+// switches overrides (overrideSwitches) are for.
+export const clientSwitches = (config: Record<string, unknown>, user: User | null = null) => ({
+	...Object.fromEntries(Object.entries(config ?? {}).filter(([k]) => !HOST_SWITCHES.includes(k))),
+	...ownSwitches(),
+	...overrideSwitches(),
+	...longPostSwitches(user),
+});
 
 // every switch the build knows, with where its value comes from (admin panel)
 export function switchReport() {
