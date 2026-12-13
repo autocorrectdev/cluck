@@ -16,7 +16,7 @@ import { join } from "node:path";
 
 export const CLUCK_UPDATES_DIR = process.env.CLUCK_UPDATES_DIR ?? "data/cluck-updates";
 export const SCRIPT_REQUEST_FILE = process.env.CLUCK_SCRIPT_REQUEST_FILE ?? "data/cluck-script-request.json";
-export const MAX_SCRIPT_BYTES = 1024 * 1024;
+export const MAX_SCRIPT_BYTES = 10 * 1024 * 1024;
 
 export type ScriptRun = {
 	id: string;
