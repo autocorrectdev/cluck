@@ -7,6 +7,7 @@ import { sql } from "./db";
 import { newId } from "./ids";
 import { MoneyError, accountFor, adjust, formatCents, networkEconomy, parseAmount, unannouncePayment } from "./money";
 import { feature, setSetting, settings } from "./settings";
+import { economySummary, moneyAccountId } from "./economy";
 import { allows } from "./staff-permissions";
 import { SHOP_DAYS, SHOP_KINDS, shopItems } from "./money-shop";
 import { BADGE_TYPES, sniffImage } from "./media";
@@ -38,7 +39,10 @@ export const moneyActions: Record<string, Action> = {
 					(select coalesce(sum(cents), 0)::bigint from money_like_rewards) as likes_paid,
 					(select count(*)::int from money_requests where status = 'open') as open_requests,
 					(select count(*)::int from money_merchants) as merchants`;
+			// the money account is not ranked: its balance is infinite
+			const moneyId = await moneyAccountId();
 			const top = await sql`select u.screen_name, u.name, u.avatar_url, u.verified_type, w.balance_cents::bigint as balance from money_wallets w join users u on u.id = w.user_id
+				${moneyId ? sql`where w.user_id <> ${moneyId}::bigint` : sql``}
 				order by w.balance_cents desc, u.id limit 15`;
 			const recent = await sql`select t.id::text, t.amount_cents::bigint as amount, t.note, t.created_at, t.reversed_at, s.screen_name as sender, r.screen_name as recipient
 				from money_transfers t join users s on s.id = t.sender_id join users r on r.id = t.recipient_id
@@ -62,6 +66,8 @@ export const moneyActions: Record<string, Action> = {
 			return {
 				enabled: feature("money"),
 				settings: settings().money,
+				prices: settings().prices,
+				economy_summary: await economySummary(),
 				economy: { home: ECONOMY_HOME, is_home: isEconomyHome(), network: networkEconomy() },
 				network_totals: await networkTotals(),
 				shop: {
@@ -79,6 +85,30 @@ export const moneyActions: Record<string, Action> = {
 				recent: recent.map((r: any) => ({ ...r, amount: n(r.amount), note: allows(a.role, "money") ? r.note : "" })),
 				notes: allows(a.role, "money"),
 			};
+		},
+	},
+	// the central price list: every v2 flow reads its price from here when it
+	// starts and keeps the amount on its own row, so saving never moves
+	// money already in flight
+	savePrices: {
+		role: "admin",
+		run: async (a, b) => {
+			const centsOf = (v: unknown, what: string) => {
+				const c = typeof v === "number" ? Math.round(v * 100) : parseAmount(String(v ?? ""));
+				if (c === null || !Number.isSafeInteger(c) || c < 0 || c > 1_000_000_000) throw new AdminError(`${what} is an amount from $0 up.`);
+				return c;
+			};
+			const pct = Number(b.handle_sale_commission_pct);
+			if (!Number.isInteger(pct) || pct < 0 || pct > 100) throw new AdminError("The sale commission is a whole percent from 0 to 100.");
+			const next = {
+				hashflag_cents: centsOf(b.hashflag, "The hashflag price"),
+				ads_cpm_cents: centsOf(b.ads_cpm, "The ads CPM"),
+				handle_request_fee_cents: centsOf(b.handle_request_fee, "The handle request fee"),
+				handle_sale_commission_pct: pct,
+			};
+			await setSetting("prices", next);
+			await audit(a, "prices_save", null, next);
+			return { prices: next };
 		},
 	},
 	saveMoney: {

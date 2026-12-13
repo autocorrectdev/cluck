@@ -2061,3 +2061,95 @@ create table if not exists handle_sales (
 	created_at timestamptz not null default now()
 );
 create index if not exists handle_sales_buyer_idx on handle_sales (buyer_id, id desc);
+
+-- Cluck Business v2: paid handle requests, auctions, org hashflags, org
+-- profiles, giveaways. All idempotent, like the rest of this file.
+alter table handle_requests add column if not exists offer_cents bigint not null default 0;
+alter table handle_requests add column if not exists fee_cents bigint not null default 0;
+alter table handle_requests add column if not exists target_user_id bigint references users (id) on delete set null;
+alter table handle_requests add column if not exists expires_at timestamptz;
+alter table handle_requests drop constraint if exists handle_requests_status_check;
+alter table handle_requests add constraint handle_requests_status_check
+	check (status in ('pending', 'approved', 'denied', 'executed', 'withdrawn', 'expired', 'declined'));
+alter table handle_sales add column if not exists commission_cents bigint not null default 0;
+
+create table if not exists handle_auctions (
+	id bigint primary key,
+	handle text not null,
+	source_user_id bigint references users (id) on delete set null,
+	start_cents bigint not null check (start_cents > 0),
+	high_bid_cents bigint,
+	high_bidder_id bigint references users (id) on delete set null,
+	status text not null default 'open' check (status in ('open', 'settled', 'cancelled', 'listed')),
+	ends_at timestamptz not null,
+	created_by bigint references users (id) on delete set null,
+	created_at timestamptz not null default now(),
+	settled_at timestamptz
+);
+create index if not exists handle_auctions_open_idx on handle_auctions (status, ends_at);
+create table if not exists handle_auction_bids (
+	id bigint primary key,
+	auction_id bigint not null references handle_auctions (id) on delete cascade,
+	bidder_id bigint not null references users (id) on delete cascade,
+	amount_cents bigint not null check (amount_cents > 0),
+	refunded boolean not null default false,
+	created_at timestamptz not null default now()
+);
+create index if not exists handle_auction_bids_idx on handle_auction_bids (auction_id, id desc);
+
+-- an org's paid branded hashflag, waiting on staff: the price sits escrowed
+-- (debited at submit) until approval captures it or rejection refunds it
+create table if not exists org_hashflags (
+	id bigint primary key,
+	org_id bigint not null references users (id) on delete cascade,
+	hashtag text not null,
+	emoji bytea not null,
+	emoji_mime text not null,
+	price_cents bigint not null default 0,
+	status text not null default 'pending' check (status in ('pending', 'approved', 'rejected')),
+	hashflag_id bigint,
+	created_at timestamptz not null default now(),
+	decided_at timestamptz,
+	decided_by bigint references users (id) on delete set null
+);
+create index if not exists org_hashflags_queue_idx on org_hashflags (status, id);
+
+-- the public spotlight fields an org shows on /account/organisation, and
+-- its monthly summary opt-in
+create table if not exists org_profiles (
+	org_id bigint primary key references users (id) on delete cascade,
+	category text not null default '',
+	location text not null default '',
+	hours text not null default '',
+	contact_email text not null default '',
+	label text not null default '',
+	summary_opt_in boolean not null default false,
+	summary_last_sent_at timestamptz,
+	updated_at timestamptz not null default now()
+);
+
+-- standalone giveaways: budget = amount x winners, escrowed at posting;
+-- a claim is one row, one per account, first come first served
+create table if not exists giveaways (
+	id bigint primary key,
+	poster_id bigint not null references users (id) on delete cascade,
+	title text not null check (char_length(title) between 1 and 120),
+	text text not null default '',
+	amount_cents bigint not null check (amount_cents > 0),
+	winners int not null check (winners between 1 and 1000),
+	total_cents bigint not null check (total_cents > 0),
+	claimed_count int not null default 0,
+	status text not null default 'open' check (status in ('open', 'closed')),
+	created_at timestamptz not null default now(),
+	closed_at timestamptz
+);
+create index if not exists giveaways_open_idx on giveaways (status, id desc);
+create table if not exists giveaway_claims (
+	id bigint primary key,
+	giveaway_id bigint not null references giveaways (id) on delete cascade,
+	user_id bigint not null references users (id) on delete cascade,
+	amount_cents bigint not null,
+	created_at timestamptz not null default now(),
+	unique (giveaway_id, user_id)
+);
+create index if not exists giveaway_claims_g_idx on giveaway_claims (giveaway_id, id);

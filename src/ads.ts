@@ -44,8 +44,10 @@ export type Ad = ReturnType<typeof toAd>;
 export type Economy = { supplyCents: number; weeklyMintCents: number; projectedCents: number };
 
 export function priceFor(runningCents: number, economy: Pick<Economy, "projectedCents">) {
-	const { base_cpm_cents, price_scale_cents, economy_cpm_ppm, demand_share_pct } = settings().ads;
-	const base = Math.max(base_cpm_cents, Math.round((economy.projectedCents * economy_cpm_ppm) / 1_000_000));
+	const { price_scale_cents, economy_cpm_ppm, demand_share_pct } = settings().ads;
+	// the CPM base is the central price list's (Admin > Equicoins > Prices),
+	// so the panel and the charge never quote two different numbers
+	const base = Math.max(settings().prices.ads_cpm_cents, Math.round((economy.projectedCents * economy_cpm_ppm) / 1_000_000));
 	const scale = Math.max(price_scale_cents, (economy.projectedCents * demand_share_pct) / 100);
 	return Math.max(1, Math.round(base * (1 + Math.log2(1 + runningCents / scale))));
 }

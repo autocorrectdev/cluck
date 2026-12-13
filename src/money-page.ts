@@ -22,6 +22,7 @@ import {
 	economy,
 	face,
 	formatCents,
+	isMoneyAccount,
 	merchantOf,
 	parseAmount,
 	parties,
@@ -289,7 +290,7 @@ async function waiting(userId: string) {
 }
 
 async function home(req: Request, viewer: Viewer, status = 200, notice = "", error = "") {
-	const [balance, items, asks] = await Promise.all([balanceOf(viewer.id), activity(viewer.id), waiting(viewer.id)]);
+	const [balance, items, asks, unlimited] = await Promise.all([balanceOf(viewer.id), activity(viewer.id), waiting(viewer.id), isMoneyAccount(viewer.id)]);
 	let month = "";
 	const list = items.length
 		? items
@@ -306,7 +307,7 @@ async function home(req: Request, viewer: Viewer, status = 200, notice = "", err
 		req,
 		viewer,
 		"Equicoins",
-		`<section class="hero" aria-label="Balance">${tile}<div class="label">Balance</div><div class="amount">${formatCents(balance)}</div>
+		`<section class="hero" aria-label="Balance">${tile}<div class="label">Balance</div><div class="amount">${unlimited ? "∞" : formatCents(balance)}</div>
 ${viewer.actor ? `<p class="dim">Only @${esc(viewer.screen_name)} can send money from this account.</p>` : `<div class="actions"><a class="pill primary" href="/account/money/send">Send</a><a class="pill" href="/account/money/request">Request</a>${settings().money_shop.enabled ? `<a class="pill" href="/account/money/shop">Shop</a>` : ""}</div>`}
 ${likes > 0 ? `<p class="dim" style="margin-top:12px">You earn ${likes < 100 ? `${likes}¢` : formatCents(likes)} for each like on your posts.</p>` : ""}</section>
 ${notice ? `<div class="notice" role="status">${notice}</div>` : ""}${error ? `<div class="notice error" role="alert">${esc(error)}</div>` : ""}
@@ -369,7 +370,7 @@ async function sendView(req: Request, viewer: Viewer, status = 200, form: { to?:
 	const q = /^\d{1,19}$/.test(requestId) ? (await requests([requestId], viewer.id)).get(requestId) : undefined;
 	if (q && (q.status !== "open" || q.requester.id === viewer.id || (q.payer && q.payer.id !== viewer.id)))
 		return page(req, viewer, "Pay", `<p class="empty">This request isn't open to you any more.</p>`, 410);
-	const [balance, picks] = await Promise.all([balanceOf(viewer.id), q ? Promise.resolve([]) : quickPicks(viewer.id)]);
+	const [balance, picks, unlimited] = await Promise.all([balanceOf(viewer.id), q ? Promise.resolve([]) : quickPicks(viewer.id), isMoneyAccount(viewer.id)]);
 	const to = q ? `@${q.requester.screen_name}` : (form.to ?? url.searchParams.get("to") ?? "");
 	const amount = q?.amount ? (q.amount / 100).toFixed(2).replace(/\.00$/, "") : (form.amount ?? url.searchParams.get("amount") ?? "");
 	const note = form.note ?? q?.note ?? "";
@@ -382,7 +383,7 @@ async function sendView(req: Request, viewer: Viewer, status = 200, form: { to?:
 <form method="post" action="/account/money/send" class="send" autocomplete="off">
 <input type="hidden" name="idem" value="${crypto.randomUUID()}">${q ? `<input type="hidden" name="request" value="${q.id}">` : ""}
 <div class="big"><span>$</span><input id="amount" name="amount" required inputmode="decimal" placeholder="0" aria-label="Amount" value="${esc(amount)}"${q?.amount ? " readonly" : ""}></div>
-<div class="balance">${formatCents(balance)} available</div>
+<div class="balance">${unlimited ? "∞ available" : `${formatCents(balance)} available`}</div>
 ${
 	q
 		? `<input type="hidden" name="to" value="${esc(to)}"><div class="paying">${face(q.requester)}<div>${who(q.requester)}<div class="dim">@${esc(q.requester.screen_name)}${q.note ? ` · ${esc(q.note)}` : ""}</div></div></div>`
@@ -583,6 +584,9 @@ export async function moneyRoute(req: Request, viewer: Viewer): Promise<Response
 		const back = String(form.get("back") ?? "");
 		return new Response(null, { status: 303, headers: { location: /^\/account\/money(\/[\w/]*)?(\?[\w=&%.-]*)?$/.test(back) ? back : "/account/money" } });
 	}
+	// the money account's own page is its console (deep economy analytics,
+	// grants, ledger, escrows); its sub-pages here keep working
+	if (p === "/account/money" && req.method === "GET" && (await isMoneyAccount(viewer.id))) return new Response(null, { status: 302, headers: { location: "/money-console" } });
 	const payment = /^\/account\/money\/p\/(\d{1,19})$/.exec(p);
 	if (payment) return paymentPage(req, viewer, payment[1]);
 	const asked = /^\/account\/money\/r\/(\d{1,19})$/.exec(p);

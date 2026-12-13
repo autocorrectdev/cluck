@@ -157,9 +157,13 @@ export async function sendMoney(senderId: string, handle: string, amountCents: n
 		const [made] = await tx`select id from money_transfers where sender_id = ${senderId}::bigint and idem = ${idem}`;
 		if (made) return { id: String(made.id), to: to.screen_name, repeated: true };
 		const mine = wallets.find((w: any) => w.user_id === senderId);
-		if (Number(mine.balance_cents) < amountCents) throw new MoneyError("You don't have enough money for that.");
+		// the instance's own money account (@money, the payments feed account)
+		// pays out of thin air: its balance is infinite, so it is never checked
+		// and never debited; the transfer record is still written as usual
+		const unlimited = await isMoneyAccount(senderId);
+		if (!unlimited && Number(mine.balance_cents) < amountCents) throw new MoneyError("You don't have enough money for that.");
 		const id = newId();
-		await tx`update money_wallets set balance_cents = balance_cents - ${amountCents} where user_id = ${senderId}::bigint`;
+		if (!unlimited) await tx`update money_wallets set balance_cents = balance_cents - ${amountCents} where user_id = ${senderId}::bigint`;
 		if (!to.instance) await tx`update money_wallets set balance_cents = balance_cents + ${amountCents} where user_id = ${to.id}::bigint`;
 		await tx`insert into money_transfers (id, sender_id, recipient_id, amount_cents, note, idem, request_id, federation_status)
 			values (${id}::bigint, ${senderId}::bigint, ${to.id}::bigint, ${amountCents}, ${note}, ${idem}, ${requestId ?? null}, ${to.instance ? "pending" : "complete"})`;
@@ -181,6 +185,49 @@ export async function feedAccount(): Promise<{ id: string; screen_name: string }
 	const account = handle ? await accountFor(handle) : null;
 	return account && !account.instance ? account : null;
 }
+// The instance's money account is the payments feed account above (@money
+// when the feed is set to it). It has an unlimited balance: payments FROM it
+// mint coins (never checked, never debited — see sendMoney), payments TO it
+// credit it like any account, and its balance displays as ∞ wherever a page
+// shows it. This is the one special case; everything money-shaped checks it
+// through here rather than testing handles itself.
+export async function isMoneyAccount(userId: string): Promise<boolean> {
+	const feed = await feedAccount();
+	return !!feed && feed.id === userId;
+}
+export const unlimitedBalance = isMoneyAccount;
+
+// debit a wallet inside a transaction, making it first; the one check every
+// escrow-style flow (handle requests, auctions, giveaways, hashflags) shares
+export async function debitWallet(tx: typeof sql, userId: string, cents: number, what = "that") {
+	if (cents <= 0) return;
+	await ensureWallet(userId, tx);
+	const [w] = await tx`select balance_cents from money_wallets where user_id = ${userId}::bigint for update`;
+	if (!w || Number(w.balance_cents) < cents) throw new MoneyError(`You don't have ${formatCents(cents)} in Equicoins for ${what}.`);
+	await tx`update money_wallets set balance_cents = balance_cents - ${cents} where user_id = ${userId}::bigint`;
+}
+
+export async function creditWallet(tx: typeof sql, userId: string, cents: number) {
+	if (cents <= 0) return;
+	await ensureWallet(userId, tx);
+	await tx`update money_wallets set balance_cents = balance_cents + ${cents} where user_id = ${userId}::bigint`;
+}
+
+// House proceeds (a sale commission, a kept fee): credited to the money
+// account's wallet when one is configured, with a transfer record so the
+// ledger shows it; with no money account the coins are burned, which the
+// caller records on its own row. Returns true when the money account was paid.
+export async function houseProceeds(tx: typeof sql, fromId: string | null, cents: number, note: string, idem: string): Promise<boolean> {
+	if (cents <= 0) return false;
+	const feed = await feedAccount();
+	if (!feed) return false;
+	await creditWallet(tx, feed.id, cents);
+	if (fromId && fromId !== feed.id)
+		await tx`insert into money_transfers (id, sender_id, recipient_id, amount_cents, note, idem, federation_status)
+			values (${newId()}::bigint, ${fromId}::bigint, ${feed.id}::bigint, ${cents}, ${note}, ${idem}, 'complete') on conflict do nothing`;
+	return true;
+}
+
 // a payment to another instance is announced once that instance takes it (money-federation.ts)
 export async function announcePayment(id: string) {
 	try {

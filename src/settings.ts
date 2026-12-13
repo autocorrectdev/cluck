@@ -152,6 +152,12 @@ const DEFAULTS = {
 	// money shop: listings are in money_shop_items; only approved announcements are shown
 	ads: { enabled: true, min_spend_cents: 500, base_cpm_cents: 20, price_scale_cents: 10_000, economy_cpm_ppm: 20, demand_share_pct: 1, max_days: 7, max_pending: 3, reject_refund_pct: 100, min_viewer_age_days: 3 },
 	money_shop: { enabled: false, announcement: null as null | { id: string; text: string; buttons: { label: string; url: string }[] } },
+	// Cluck Business v2's central price list (Admin > Equicoins > Prices), in
+	// cents: what a branded hashflag costs an org, the ads CPM base, the flat
+	// fee on a paid handle request, and the house's cut of a handle sale.
+	// Every flow reads its price when it starts and keeps that amount on its
+	// own row, so changing a price never moves money already in flight.
+	prices: { hashflag_cents: 2500, ads_cpm_cents: 500, handle_request_fee_cents: 0, handle_sale_commission_pct: 0 },
 	// client-choice.ts: which web client people get when the instance serves more
 	// than one ("" for the CLIENT_DIR build), and whether each person may pick
 	clients: { default: process.env.DEFAULT_CLIENT ?? "", user_choice: process.env.CLIENT_CHOICE !== "off" },
