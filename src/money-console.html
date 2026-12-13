@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Money · {{instance}}</title>
+<link rel="icon" type="image/png" href="/public/favicon.png">
+<style>
+	:root { --bg: #000; --panel: #16181c; --line: #2f3336; --text: #e7e9ea; --dim: #71767b; --blue: #1d9bf0; --red: #f4212e; --green: #00ba7c; --gold: #e2b719; }
+	* { box-sizing: border-box; }
+	body { margin: 0; background: var(--bg); color: var(--text); font: 15px system-ui, -apple-system, "Segoe UI", sans-serif; }
+	a { color: var(--blue); text-decoration: none; }
+	.app { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
+	nav { border-right: 1px solid var(--line); padding: 16px 12px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+	nav .logo { font-size: 20px; font-weight: 800; padding: 4px 12px 16px; }
+	nav button, nav a[data-page] { display: flex; align-items: center; gap: 12px; width: 100%; padding: 7px 12px; border: 0; border-radius: 999px; background: none; color: var(--text); font: inherit; font-size: 15px; text-align: left; text-decoration: none; cursor: pointer; }
+	nav button:hover, nav a[data-page]:hover { background: var(--panel); }
+	nav button.on { font-weight: 700; }
+	nav .ghead { margin: 14px 12px 4px; color: var(--dim); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; }
+	nav .who { margin-top: 24px; padding: 0 12px; color: var(--dim); font-size: 13px; }
+	main { padding: 20px 24px 64px; width: 100%; max-width: 1200px; min-width: 0; margin: 0 auto; }
+	h1 { margin: 0 0 16px; font-size: 22px; }
+	h2 { margin: 24px 0 10px; font-size: 17px; }
+	.dim { color: var(--dim); }
+	.small { font-size: 13px; }
+	.bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
+	.btn { padding: 8px 16px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
+	.btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+	.btn.danger { color: var(--red); border-color: var(--red); }
+	.btn:disabled { opacity: .5; cursor: default; }
+	input, select, textarea { padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; }
+	textarea { width: 100%; min-height: 90px; }
+	.field { display: grid; gap: 4px; margin-bottom: 12px; }
+	.field label { color: var(--dim); font-size: 13px; }
+	.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+	.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: grid; gap: 2px; }
+	.card .v { font-size: 26px; font-weight: 800; }
+	.card .d.up { color: var(--green); }
+	.card .d.down { color: var(--red); }
+	.box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+	.table { width: 100%; border-collapse: collapse; }
+	.table th { text-align: left; color: var(--dim); font-weight: 400; font-size: 13px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+	.table td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: middle; overflow-wrap: anywhere; }
+	.pill { display: inline-block; padding: 1px 9px; border-radius: 999px; border: 1px solid var(--line); font-size: 12px; }
+	.pill.gold { color: var(--gold); border-color: var(--gold); }
+	#toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 18px; display: none; z-index: 9; }
+	.err { color: var(--red); }
+	.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+	.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+	@media (max-width: 760px) { .app { grid-template-columns: 64px minmax(0, 1fr); } nav button span, nav a[data-page] span, nav .who, nav .logo span { display: none; } .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="app">
+	<nav id="nav">
+		<div class="logo">Cluck <span>Money</span></div>
+		<div class="ghead">Economy console</div>
+		<button data-tab="overview" class="on"><span>Overview</span></button>
+		<button data-tab="accounts"><span>Accounts</span></button>
+		<button data-tab="ledger"><span>Ledger</span></button>
+		<button data-tab="flows"><span>Flows</span></button>
+		<button data-tab="escrows"><span>Escrows</span></button>
+		<button data-tab="prices"><span>Prices</span></button>
+		<button data-tab="grants"><span>Grants</span></button>
+		<div class="who" id="who"></div>
+	</nav>
+	<main id="main"><p class="dim">Loading…</p></main>
+</div>
+<div id="toast"></div>
+<script>
+const csrf = (document.cookie.match(/(?:^|; )ct0=([^;]+)/) || [])[1] || "";
+const $ = (s, r) => (r || document).querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+const usd = (c) => { const n = Number(c || 0); return "$" + Math.floor(n / 100).toLocaleString("en-US") + "." + String(Math.abs(n) % 100).padStart(2, "0"); };
+const when = (d) => d ? new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—";
+const dollars = (v) => { const m = /^-?\$?(\d{1,9})(?:\.(\d{1,2}))?$/.exec(String(v).trim().replace(/,/g, "")); if (!m) return null; const c = Number(m[1]) * 100 + Number((m[2] || "").padEnd(2, "0")); return String(v).trim().startsWith("-") ? -c : c; };
+async function api(action, body) {
+	const r = await fetch("/money-console/api/" + action, { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf }, body: JSON.stringify(body || {}) });
+	const out = await r.json().catch(() => ({}));
+	if (!r.ok) throw new Error(out.error || "Something went wrong.");
+	return out;
+}
+function toast(msg, bad) { const t = $("#toast"); t.textContent = msg; t.style.display = "block"; t.style.color = bad ? "var(--red)" : "var(--text)"; clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = "none"), 3200); }
+async function act(fn, ok) { try { const out = await fn(); if (ok) toast(ok); return out; } catch (e) { toast(e.message, true); throw e; } }
+function chart(points, key, label) {
+	const max = Math.max(1, ...points.map((p) => p[key]));
+	const w = 560, h = 110, pad = 6;
+	const step = points.length > 1 ? (w - pad * 2) / (points.length - 1) : 0;
+	const coords = points.map((p, i) => (pad + i * step).toFixed(1) + "," + (h - pad - (p[key] / max) * (h - pad * 2)).toFixed(1)).join(" ");
+	return '<div class="box"><p class="dim small">' + esc(label) + '</p><svg viewBox="0 0 ' + w + " " + h + '" width="100%" height="' + h + '"><polyline points="' + coords + '" fill="none" stroke="var(--blue)" stroke-width="2"/></svg></div>';
+}
+function statCard(label, value, sub) { return '<div class="card"><span class="dim small">' + esc(label) + '</span><span class="v">' + esc(value) + "</span>" + (sub || "") + "</div>"; }
+let state = { days: 28, isMoney: false, staff: false, ledger: { q: "", kind: "", days: 28, page: 0 } };
+function rangeBar() {
+	return '<div class="bar">' + [7, 28, 90, 365].map((d) => '<button class="btn" data-days="' + d + '"' + (state.days === d ? ' style="border-color:var(--blue);color:var(--blue)"' : "") + ">Last " + d + " days</button>").join("") + "</div>";
+}
+const KIND_LABEL = { grant: "Grants from @money", house: "Paid to @money (house)", giveaway: "Giveaways", handles: "Handle sales", request: "Request payments", transfer: "Transfers" };
+
+const views = {
+	async overview(main) {
+		const d = await api("overview", { days: state.days });
+		const s = d.summary, deep = d.deep;
+		main.innerHTML = "<h1>Economy overview</h1>" +
+			'<div class="box" style="text-align:center;padding:28px"><div class="dim small">@money balance</div><div style="font-size:56px;font-weight:800">∞</div><div class="dim small">The money account pays out of thin air and is never debited; every payout is still written to the ledger.</div></div>' +
+			rangeBar() +
+			'<div class="cards">' +
+			statCard("In circulation", usd(s.circulation), '<span class="d">across ' + fmt(s.wallets) + " wallets, @money excluded</span>") +
+			statCard("Minted by @money (all time)", usd(s.mintedAll)) +
+			statCard("Minted (30 days)", usd(s.minted30)) +
+			statCard("Paid to @money (all time)", usd(s.houseAll)) +
+			statCard("Burned (all time)", usd(s.burnedAll), '<span class="d">seller-less handle sales; ad spend ' + usd(s.adsSpentAll) + " is also burned</span>") +
+			statCard("Volume 24h", usd(s.volume.h24.sum), '<span class="d">' + fmt(s.volume.h24.count) + " payments</span>") +
+			statCard("Volume 7d", usd(s.volume.d7.sum), '<span class="d">' + fmt(s.volume.d7.count) + " payments</span>") +
+			statCard("Volume 30d", usd(s.volume.d30.sum), '<span class="d">' + fmt(s.volume.d30.count) + " payments</span>") +
+			statCard("Locked in escrow", usd(s.escrow.total), '<span class="d">ads ' + usd(s.escrow.ads) + " · auctions " + usd(s.escrow.auctions) + " · requests " + usd(s.escrow.requests) + " · giveaways " + usd(s.escrow.giveaways) + "</span>") +
+			statCard("Active spenders (" + state.days + "d)", fmt(deep.activeSpenders)) +
+			statCard("Active earners (" + state.days + "d)", fmt(deep.activeEarners)) +
+			"</div><h2>Volume by day</h2>" + chart(deep.daily, "volume", "Transfer volume per day") +
+			"<h2>Minted by day</h2>" + chart(deep.daily, "minted", "Paid out by @money per day") +
+			"<h2>Biggest balances</h2>" + (s.top.length ? '<table class="table"><tr><th>#</th><th>Account</th><th>Balance</th></tr>' + s.top.map((u, i) => "<tr><td>" + (i + 1) + '</td><td><a href="/' + esc(u.screen_name) + '">' + esc(u.name || u.screen_name) + "</a> <span class='dim small'>@" + esc(u.screen_name) + "</span></td><td>" + usd(u.balance) + "</td></tr>").join("") + "</table>" : '<p class="dim">No wallets yet.</p>') +
+			"<h2>Top earners, last 30 days</h2>" + (s.earners30.length ? '<table class="table"><tr><th>Account</th><th>Received</th></tr>' + s.earners30.map((u) => "<tr><td>@" + esc(u.screen_name) + "</td><td>" + usd(u.sum) + "</td></tr>").join("") + "</table>" : '<p class="dim">Nothing in the last 30 days.</p>') +
+			"<h2>Largest recent payments</h2>" + (s.largest.length ? '<table class="table"><tr><th>When</th><th>From</th><th>To</th><th>Amount</th><th>Note</th></tr>' + s.largest.map((t) => "<tr><td>" + when(t.created_at) + "</td><td>@" + esc(t.sender) + "</td><td>@" + esc(t.recipient) + "</td><td>" + usd(t.amount) + "</td><td>" + esc(t.note || "") + "</td></tr>").join("") + "</table>" : '<p class="dim">No payments yet.</p>');
+		main.querySelectorAll("[data-days]").forEach((b) => (b.onclick = () => { state.days = Number(b.dataset.days); views.overview(main); }));
+	},
+	async accounts(main) {
+		main.innerHTML = "<h1>Accounts</h1>" + '<div class="bar"><input id="aq" placeholder="@username" style="flex:1"><button class="btn primary" id="ago">Look up</button></div><div id="aresult"></div>';
+		const run = async () => {
+			const box = $("#aresult");
+			try {
+				const d = await api("accounts", { q: $("#aq").value });
+				if (!d.user) { box.innerHTML = ""; return; }
+				const u = d.user;
+				box.innerHTML = '<div class="box"><div class="row" style="justify-content:space-between"><span><b>' + esc(u.name || u.screen_name) + '</b> <a href="/' + esc(u.screen_name) + '">@' + esc(u.screen_name) + '</a></span><span style="font-size:22px;font-weight:800">' + (u.unlimited ? "∞" : usd(u.balance)) + "</span></div>" +
+					(state.staff ? '<div class="bar" style="margin-top:10px"><input id="aadj" inputmode="decimal" placeholder="Adjust by ($, negative takes away)" style="flex:1"><button class="btn" id="aadjgo">Adjust balance</button></div>' : "") + "</div>" +
+					"<h2>Money history</h2>" + (d.history.length ? '<table class="table"><tr><th>When</th><th></th><th>With</th><th>Amount</th><th>Note</th></tr>' + d.history.map((t) => "<tr><td>" + when(t.at) + "</td><td>" + (t.sent ? "sent" : "received") + "</td><td>@" + esc(t.other) + "</td><td>" + usd(t.amount) + "</td><td>" + esc(t.note || "") + "</td></tr>").join("") + "</table>" : '<p class="dim">No payments.</p>');
+				if ($("#aadjgo")) $("#aadjgo").onclick = () => {
+					const amt = dollars($("#aadj").value);
+					if (amt === null || amt === 0) return toast("Enter an amount.", true);
+					if (!confirm("Adjust @" + u.screen_name + " by " + usd(amt) + "? This is audited.")) return;
+					act(async () => { await api("adjustBalance", { handle: "@" + u.screen_name, amountCents: amt }); run(); }, "Balance adjusted");
+				};
+			} catch (e) { box.innerHTML = '<p class="err">' + esc(e.message) + "</p>"; }
+		};
+		$("#ago").onclick = run;
+		$("#aq").onkeydown = (e) => { if (e.key === "Enter") run(); };
+	},
+	async ledger(main) {
+		const L = state.ledger;
+		const d = await api("ledger", L);
+		main.innerHTML = "<h1>Ledger</h1>" + '<p class="dim">Every payment on the instance, read-only. Reversed payments are included and marked.</p>' +
+			'<div class="bar"><input id="lq" placeholder="Filter by @username" value="' + esc(L.q) + '" style="flex:1"><select id="lkind"><option value="">All flows</option>' + Object.entries(KIND_LABEL).map(([k, v]) => '<option value="' + k + '"' + (L.kind === k ? " selected" : "") + ">" + v + "</option>").join("") + '</select><select id="ldays">' + [7, 28, 90, 365].map((n) => '<option value="' + n + '"' + (L.days === n ? " selected" : "") + ">Last " + n + " days</option>").join("") + '</select><button class="btn primary" id="lgo">Search</button><button class="btn" id="lcsv">CSV</button></div>' +
+			(d.rows.length ? '<table class="table"><tr><th>When</th><th>From</th><th>To</th><th>Amount</th><th>Flow</th><th>Note</th></tr>' + d.rows.map((t) => "<tr><td>" + when(t.created_at) + (t.reversed_at ? ' <span class="pill">reversed</span>' : "") + "</td><td>@" + esc(t.sender) + "</td><td>@" + esc(t.recipient) + "</td><td>" + usd(t.amount) + "</td><td>" + esc(KIND_LABEL[t.kind] || t.kind) + "</td><td>" + esc(t.note || "") + "</td></tr>").join("") + "</table>" : '<p class="dim">Nothing matches.</p>') +
+			'<div class="bar"><button class="btn" id="lprev"' + (L.page === 0 ? " disabled" : "") + ">Newer</button><span class='dim'>Page " + (L.page + 1) + '</span><button class="btn" id="lnext"' + (d.rows.length < 50 ? " disabled" : "") + ">Older</button></div>";
+		const apply = () => { L.q = $("#lq").value; L.kind = $("#lkind").value; L.days = Number($("#ldays").value); };
+		$("#lgo").onclick = () => { apply(); L.page = 0; views.ledger(main); };
+		$("#lprev").onclick = () => { apply(); L.page = Math.max(0, L.page - 1); views.ledger(main); };
+		$("#lnext").onclick = () => { apply(); L.page++; views.ledger(main); };
+		$("#lcsv").onclick = async () => {
+			apply();
+			const r = await fetch("/money-console/api/ledgerCsv", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf }, body: JSON.stringify(L) });
+			const blob = await r.blob();
+			const a = document.createElement("a");
+			a.href = URL.createObjectURL(blob);
+			a.download = "ledger.csv";
+			a.click();
+			URL.revokeObjectURL(a.href);
+		};
+	},
+	async flows(main) {
+		const d = await api("flows", { days: state.days });
+		main.innerHTML = "<h1>Flows</h1>" + rangeBar() +
+			'<p class="dim">Flows are derived from what the ledger records: a payment\'s parties and the note its flow wrote. Ad spend never becomes a payment (it is charged per view inside campaigns), so it is not charted here — it shows as a burned total on the Overview.</p>' +
+			(d.flows.length ? '<table class="table"><tr><th>Flow</th><th>Payments</th><th>Volume</th></tr>' + d.flows.map((f) => "<tr><td>" + esc(KIND_LABEL[f.kind] || f.kind) + "</td><td>" + fmt(f.count) + "</td><td>" + usd(f.sum) + "</td></tr>").join("") + "</table>" : '<p class="dim">No payments in this range.</p>') +
+			"<h2>Volume by day</h2>" + chart(d.daily, "volume", "Transfer volume per day") +
+			"<h2>Top spenders in range</h2>" + (d.topSpenders.length ? '<table class="table"><tr><th>Account</th><th>Sent</th></tr>' + d.topSpenders.map((u) => "<tr><td>@" + esc(u.screen_name) + "</td><td>" + usd(u.sum) + "</td></tr>").join("") + "</table>" : '<p class="dim">None.</p>');
+		main.querySelectorAll("[data-days]").forEach((b) => (b.onclick = () => { state.days = Number(b.dataset.days); views.flows(main); }));
+	},
+	async escrows(main) {
+		const d = await api("escrows");
+		const t = d.totals;
+		main.innerHTML = "<h1>Escrows</h1>" + '<div class="cards">' + statCard("Total held", usd(t.total)) + statCard("Ads budgets", usd(t.ads)) + statCard("Auctions", usd(t.auctions)) + statCard("Handle requests", usd(t.requests)) + statCard("Giveaways", usd(t.giveaways)) + "</div>" +
+			'<p class="dim">Force-refund sends the held coins back to whoever put them up and closes the position. It never settles an escrow to a winner. Every force-refund is audited.</p>' +
+			(d.positions.length ? '<table class="table"><tr><th>Kind</th><th>What</th><th>Owner</th><th>Held</th><th>Since</th><th></th></tr>' + d.positions.map((p) => "<tr><td>" + esc(p.kind) + "</td><td>" + esc(p.label || "") + "</td><td>" + (p.owner ? "@" + esc(p.owner) : "—") + "</td><td>" + usd(p.held) + "</td><td>" + when(p.createdAt) + '</td><td><button class="btn danger" data-refund="' + esc(p.kind) + ":" + esc(p.id) + '">Force-refund</button></td></tr>').join("") + "</table>" : '<p class="dim">Nothing is holding coins right now.</p>');
+		main.querySelectorAll("[data-refund]").forEach((b) => (b.onclick = () => {
+			if (!confirm("Force-refund this escrow? The coins go back to whoever put them up.")) return;
+			const parts = b.dataset.refund.split(":");
+			act(async () => { await api("escrowRefund", { kind: parts[0], id: parts[1] }); views.escrows(main); }, "Refunded");
+		}));
+	},
+	async prices(main) {
+		const d = await api("prices");
+		const p = d.prices;
+		const dol = (c) => (Number(c) / 100).toFixed(2);
+		main.innerHTML = "<h1>Prices</h1>" + '<p class="dim">The instance\'s central price list — the same one as Admin &gt; Equicoins &gt; Prices. Changing a price never moves money already in flight: every flow keeps the amount it started with.</p>' +
+			'<div class="field"><label>Branded hashflag, per 30 days ($)</label><input id="ph" inputmode="decimal" value="' + dol(p.hashflag_cents) + '"></div>' +
+			'<div class="field"><label>Ads CPM base — per 1,000 views ($)</label><input id="pa" inputmode="decimal" value="' + dol(p.ads_cpm_cents) + '"></div>' +
+			'<div class="field"><label>Handle request fee ($)</label><input id="pf" inputmode="decimal" value="' + dol(p.handle_request_fee_cents) + '"></div>' +
+			'<div class="field"><label>Handle sale commission (%)</label><input id="pc" type="number" min="0" max="100" value="' + p.handle_sale_commission_pct + '"></div>' +
+			'<button class="btn primary" id="psave">Save prices</button>';
+		$("#psave").onclick = () => { if (confirm("Save the new price list? In-flight escrows keep their original amounts.")) act(() => api("pricesSave", { hashflag: $("#ph").value, ads_cpm: $("#pa").value, handle_request_fee: $("#pf").value, handle_sale_commission_pct: Number($("#pc").value) }), "Prices saved"); };
+	},
+	async grants(main) {
+		const d = await api("ledger", { kind: "grant", days: 28, page: 0 });
+		main.innerHTML = "<h1>Grants</h1>" + '<p class="dim">Send coins from @money to any account. From the money account they are minted — its balance is ∞ and is never debited — and the payment is written to the ledger like any other, marked as from @money.</p>' +
+			'<div class="box"><div class="grid2"><div class="field"><label>To</label><input id="gh" placeholder="@username"></div>' +
+			'<div class="field"><label>Amount ($)</label><input id="ga" inputmode="decimal" placeholder="25"></div></div>' +
+			'<div class="field"><label>Note</label><input id="gn" maxlength="140"></div>' +
+			'<button class="btn primary" id="ggo">Send grant</button></div><h2>Recent grants</h2>' +
+			(d.rows.length ? '<table class="table"><tr><th>When</th><th>To</th><th>Amount</th><th>Note</th></tr>' + d.rows.map((t) => "<tr><td>" + when(t.created_at) + "</td><td>@" + esc(t.recipient) + "</td><td>" + usd(t.amount) + "</td><td>" + esc(t.note || "") + "</td></tr>").join("") + "</table>" : '<p class="dim">No grants yet.</p>');
+		$("#ggo").onclick = () => {
+			const amt = dollars($("#ga").value);
+			if (amt === null || amt <= 0) return toast("Enter an amount over $0.", true);
+			if (!confirm("Grant " + usd(amt) + " to " + $("#gh").value + "?")) return;
+			act(async () => { await api("grant", { handle: $("#gh").value, amountCents: amt, note: $("#gn").value, idem: "grant-" + Date.now() + "-" + Math.floor(Math.random() * 1e9) }); views.grants(main); }, "Grant sent");
+		};
+	},
+};
+
+async function boot() {
+	const main = $("#main");
+	let me;
+	try { me = await api("me"); } catch (e) { main.innerHTML = '<p class="err">' + esc(e.message) + "</p>"; return; }
+	state.isMoney = me.isMoney;
+	state.staff = me.staff;
+	$("#who").innerHTML = (me.isMoney ? "You are the money account.<br>Balance <b>∞</b>" : "Staff view.<br>Signed in as <b>@" + esc(me.screen_name) + "</b>");
+	document.querySelectorAll("nav button[data-tab]").forEach((b) => (b.onclick = () => {
+		document.querySelectorAll("nav button[data-tab]").forEach((x) => x.classList.toggle("on", x === b));
+		views[b.dataset.tab](main).catch((e) => toast(e.message, true));
+	}));
+	views.overview(main).catch((e) => toast(e.message, true));
+}
+boot();
+</script>
+</body>
+</html>

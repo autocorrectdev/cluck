@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ads Manager · {{instance}}</title>
+<link rel="icon" type="image/png" href="/public/favicon.png">
+<style>
+	:root { --bg: #000; --panel: #16181c; --line: #2f3336; --text: #e7e9ea; --dim: #71767b; --blue: #1d9bf0; --red: #f4212e; --green: #00ba7c; --gold: #e2b719; }
+	* { box-sizing: border-box; }
+	body { margin: 0; background: var(--bg); color: var(--text); font: 15px system-ui, -apple-system, "Segoe UI", sans-serif; }
+	a { color: var(--blue); text-decoration: none; }
+	.app { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
+	nav { border-right: 1px solid var(--line); padding: 16px 12px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+	nav .logo { font-size: 20px; font-weight: 800; padding: 4px 12px 16px; }
+	nav button, nav a[data-page] { display: flex; align-items: center; gap: 12px; width: 100%; padding: 7px 12px; border: 0; border-radius: 999px; background: none; color: var(--text); font: inherit; font-size: 15px; text-align: left; text-decoration: none; cursor: pointer; }
+	nav button:hover, nav a[data-page]:hover { background: var(--panel); }
+	nav button.on { font-weight: 700; }
+	nav .ghead { margin: 14px 12px 4px; color: var(--dim); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; }
+	nav .who { margin-top: 24px; padding: 0 12px; color: var(--dim); font-size: 13px; }
+	main { padding: 20px 24px 64px; width: 100%; max-width: 1200px; min-width: 0; margin: 0 auto; }
+	h1 { margin: 0 0 16px; font-size: 22px; }
+	h2 { margin: 24px 0 10px; font-size: 17px; }
+	.dim { color: var(--dim); }
+	.small { font-size: 13px; }
+	.bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
+	.btn { padding: 8px 16px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
+	.btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+	.btn.danger { color: var(--red); border-color: var(--red); }
+	.btn:disabled { opacity: .5; cursor: default; }
+	input, select, textarea { padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; }
+	textarea { width: 100%; min-height: 90px; }
+	.field { display: grid; gap: 4px; margin-bottom: 12px; }
+	.field label { color: var(--dim); font-size: 13px; }
+	.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+	.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: grid; gap: 2px; }
+	.card .v { font-size: 26px; font-weight: 800; }
+	.card .d.up { color: var(--green); }
+	.card .d.down { color: var(--red); }
+	.box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+	.table { width: 100%; border-collapse: collapse; }
+	.table th { text-align: left; color: var(--dim); font-weight: 400; font-size: 13px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+	.table td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: middle; overflow-wrap: anywhere; }
+	.pill { display: inline-block; padding: 1px 9px; border-radius: 999px; border: 1px solid var(--line); font-size: 12px; }
+	.pill.gold { color: var(--gold); border-color: var(--gold); }
+	#toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 18px; display: none; z-index: 9; }
+	.err { color: var(--red); }
+	.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+	.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+	@media (max-width: 760px) { .app { grid-template-columns: 64px minmax(0, 1fr); } nav button span, nav a[data-page] span, nav .who, nav .logo span { display: none; } .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="app">
+	<nav id="nav">
+		<div class="logo">Cluck <span>Ads</span></div>
+		<div class="ghead">Ads Manager</div>
+		<button data-tab="campaigns" class="on"><span>Campaigns</span></button>
+		<button data-tab="create"><span>Create</span></button>
+		<button data-tab="performance"><span>Performance</span></button>
+		<button data-tab="billing"><span>Billing</span></button>
+		<div class="ghead">More</div>
+		<a data-page href="/business"><span>Business console</span></a>
+		<a data-page href="/handles"><span>Handles</span></a>
+		<div class="who" id="who"></div>
+	</nav>
+	<main id="main"><p class="dim">Loading…</p></main>
+</div>
+<div id="toast"></div>
+<script>
+const csrf = (document.cookie.match(/(?:^|; )ct0=([^;]+)/) || [])[1] || "";
+const $ = (s, r) => (r || document).querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+const usd = (c) => { const n = Number(c || 0); return "$" + Math.floor(n / 100).toLocaleString("en-US") + "." + String(Math.abs(n) % 100).padStart(2, "0"); };
+const when = (d) => d ? new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—";
+const dollars = (v) => { const m = /^\$?(\d{1,9})(?:\.(\d{1,2}))?$/.exec(String(v).trim().replace(/,/g, "")); return m ? Number(m[1]) * 100 + Number((m[2] || "").padEnd(2, "0")) : null; };
+async function api(action, body) {
+	const r = await fetch("/ads-manager/api/" + action, { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf }, body: JSON.stringify(body || {}) });
+	const out = await r.json().catch(() => ({}));
+	if (!r.ok) throw new Error(out.error || "Something went wrong.");
+	return out;
+}
+function toast(msg, bad) { const t = $("#toast"); t.textContent = msg; t.style.display = "block"; t.style.color = bad ? "var(--red)" : "var(--text)"; clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = "none"), 3200); }
+async function act(fn, ok) { try { const out = await fn(); if (ok) toast(ok); return out; } catch (e) { toast(e.message, true); throw e; } }
+function chart(points, label) {
+	const max = Math.max(1, ...points.map((p) => p.views));
+	const w = 560, h = 110, pad = 6;
+	const step = points.length > 1 ? (w - pad * 2) / (points.length - 1) : 0;
+	const coords = points.map((p, i) => (pad + i * step).toFixed(1) + "," + (h - pad - (p.views / max) * (h - pad * 2)).toFixed(1)).join(" ");
+	return '<div class="box"><p class="dim small">' + esc(label) + '</p><svg viewBox="0 0 ' + w + " " + h + '" width="100%" height="' + h + '"><polyline points="' + coords + '" fill="none" stroke="var(--blue)" stroke-width="2"/></svg></div>';
+}
+let state = { days: 28, balance: 0, cpm: 0 };
+
+const views = {
+	async campaigns(main) {
+		const d = await api("campaigns");
+		main.innerHTML = "<h1>Campaigns</h1>" + '<p class="dim">Budgets are escrowed in Equicoins when a campaign is created and charged per view; ending one refunds what is unspent. New campaigns wait for a moderator\'s review, as before. Current price: about ' + usd(state.cpm) + " per 1,000 views.</p>" +
+			(d.campaigns.length ? '<div class="scroll"><table class="table"><tr><th>Campaign</th><th>Status</th><th>Budget</th><th>Spent</th><th>Impressions</th><th>Reach</th><th>Engagements</th><th>Ends</th><th></th></tr>' +
+				d.campaigns.map((c) => "<tr><td><b>" + esc(c.name || "(unnamed)") + '</b><br><span class="dim small">' + esc((c.text || "").slice(0, 90)) + "</span>" + (c.rejectReason ? '<br><span class="err small">Rejected: ' + esc(c.rejectReason) + "</span>" : "") + "</td><td>" + esc(c.status) + "</td><td>" + usd(c.budget) + "</td><td>" + usd(c.spent) + "</td><td>" + fmt(c.views) + "</td><td>" + fmt(c.reach) + "</td><td>" + fmt(c.engagements) + "</td><td>" + when(c.endsAt) + '</td><td><span class="row">' +
+					(c.status === "running" ? '<button class="btn" data-pause="' + esc(c.id) + '">Pause</button>' : "") +
+					(c.status === "paused" ? '<button class="btn" data-resume="' + esc(c.id) + '">Resume</button>' : "") +
+					(["running", "paused"].includes(c.status) ? '<button class="btn" data-extend="' + esc(c.id) + '">Extend</button>' : "") +
+					(["pending", "running", "paused"].includes(c.status) ? '<button class="btn danger" data-end="' + esc(c.id) + '">End</button>' : "") +
+					"</span></td></tr>").join("") + "</table></div>" : '<p class="dim">No campaigns yet. Create one.</p>');
+		main.querySelectorAll("[data-pause]").forEach((b) => (b.onclick = () => act(async () => { await api("pause", { id: b.dataset.pause, pause: true }); views.campaigns(main); }, "Paused")));
+		main.querySelectorAll("[data-resume]").forEach((b) => (b.onclick = () => act(async () => { await api("pause", { id: b.dataset.resume, pause: false }); views.campaigns(main); }, "Resumed")));
+		main.querySelectorAll("[data-end]").forEach((b) => (b.onclick = () => { if (confirm("End this campaign? Unspent budget is refunded.")) act(async () => { const out = await api("end", { id: b.dataset.end }); toast("Ended — refunded " + usd(out.refunded)); views.campaigns(main); }); }));
+		main.querySelectorAll("[data-extend]").forEach((b) => (b.onclick = () => {
+			const add = prompt("Add how many Equicoins of budget? (blank for none)");
+			const days = prompt("Add how many days? (blank for none)");
+			act(async () => { await api("extend", { id: b.dataset.extend, budgetCents: add ? dollars(add) : 0, days: days ? Number(days) : 0 }); views.campaigns(main); }, "Extended");
+		}));
+	},
+	async create(main) {
+		const d = await api("promotable");
+		main.innerHTML = "<h1>Create a campaign</h1>" +
+			'<div class="field"><label>Promote one of your posts</label><select id="cpost"><option value="">— or write an ad below —</option>' + d.posts.map((p) => '<option value="' + esc(p.id) + '">' + esc((p.text || "(media post)").slice(0, 90)) + " · " + when(p.createdAt) + "</option>").join("") + "</select></div>" +
+			'<div class="field"><label>Ad text (only for a written ad)</label><textarea id="ctext" maxlength="280"></textarea></div>' +
+			'<div class="field"><label>Link (optional, written ads)</label><input id="curl" placeholder="https://"></div>' +
+			'<div class="field"><label>Campaign name (optional)</label><input id="cname" maxlength="60"></div>' +
+			'<div class="grid2"><div class="field"><label>Budget ($)</label><input id="cbudget" inputmode="decimal" placeholder="10"></div>' +
+			'<div class="field"><label>Days</label><input id="cdays" type="number" value="3" min="1" max="7"></div></div>' +
+			'<p class="dim small">The budget leaves your wallet now and is held for the campaign; unspent budget comes back when it ends. Balance: ' + usd(state.balance) + ".</p>" +
+			'<button class="btn primary" id="cgo">Create campaign</button>';
+		$("#cgo").onclick = () => act(async () => {
+			const budget = dollars($("#cbudget").value);
+			if (budget === null) throw new Error("The budget is an amount like 10 or 10.50.");
+			const postId = $("#cpost").value;
+			await api("create", postId ? { postId, budgetCents: budget, days: Number($("#cdays").value), name: $("#cname").value } : { text: $("#ctext").value, url: $("#curl").value, budgetCents: budget, days: Number($("#cdays").value), name: $("#cname").value });
+			toast("Campaign created — waiting for review");
+			views.campaigns(main);
+			document.querySelectorAll("nav button[data-tab]").forEach((x) => x.classList.toggle("on", x.dataset.tab === "campaigns"));
+		});
+	},
+	async performance(main) {
+		const d = await api("performance", { days: state.days });
+		const total = d.days.reduce((a, p) => a + p.views, 0);
+		main.innerHTML = "<h1>Performance</h1>" + '<div class="bar">' + [7, 28, 90].map((n) => '<button class="btn" data-days="' + n + '"' + (state.days === n ? ' style="border-color:var(--blue);color:var(--blue)"' : "") + ">Last " + n + " days</button>").join("") + '<button class="btn" id="csv">Download CSV</button></div>' +
+			'<div class="cards"><div class="card"><span class="dim small">Ad views</span><span class="v">' + fmt(total) + '</span></div><div class="card"><span class="dim small">Reach (accounts)</span><span class="v">' + fmt(d.reach) + "</span></div></div><h2>Views per day</h2>" + chart(d.days, "Ad views per day");
+		main.querySelectorAll("[data-days]").forEach((b) => (b.onclick = () => { state.days = Number(b.dataset.days); views.performance(main); }));
+		$("#csv").onclick = async () => {
+			const r = await fetch("/ads-manager/api/performanceCsv", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf }, body: JSON.stringify({ days: state.days }) });
+			const blob = await r.blob();
+			const a = document.createElement("a");
+			a.href = URL.createObjectURL(blob);
+			a.download = "ads-performance.csv";
+			a.click();
+			URL.revokeObjectURL(a.href);
+		};
+	},
+	async billing(main) {
+		const d = await api("billing");
+		main.innerHTML = "<h1>Billing</h1>" + '<div class="cards"><div class="card"><span class="dim small">Equicoin balance</span><span class="v">' + usd(d.balance) + "</span></div></div><h2>Recent money activity</h2>" +
+			(d.history.length ? '<table class="table"><tr><th>When</th><th></th><th>With</th><th>Amount</th><th>Note</th></tr>' + d.history.map((t) => "<tr><td>" + when(t.at) + "</td><td>" + (t.sent ? "sent" : "received") + "</td><td>@" + esc(t.other) + "</td><td>" + usd(t.amount) + "</td><td>" + esc(t.note || "") + "</td></tr>").join("") + "</table>" : '<p class="dim">No payments yet.</p>');
+	},
+};
+
+async function boot() {
+	const main = $("#main");
+	let me;
+	try { me = await api("me"); } catch (e) { main.innerHTML = '<p class="err">' + esc(e.message) + "</p>"; return; }
+	state.balance = me.balance;
+	state.cpm = me.cpm;
+	$("#who").innerHTML = "Signed in as <b>@" + esc(me.viewer.screen_name) + "</b><br>Balance " + usd(me.balance);
+	document.querySelectorAll("nav button[data-tab]").forEach((b) => (b.onclick = () => {
+		document.querySelectorAll("nav button[data-tab]").forEach((x) => x.classList.toggle("on", x === b));
+		views[b.dataset.tab](main).catch((e) => toast(e.message, true));
+	}));
+	views.campaigns(main).catch((e) => toast(e.message, true));
+}
+boot();
+</script>
+</body>
+</html>

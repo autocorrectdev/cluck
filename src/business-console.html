@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Business · {{instance}}</title>
+<link rel="icon" type="image/png" href="/public/favicon.png">
+<style>
+	:root { --bg: #000; --panel: #16181c; --line: #2f3336; --text: #e7e9ea; --dim: #71767b; --blue: #1d9bf0; --red: #f4212e; --green: #00ba7c; --gold: #e2b719; }
+	* { box-sizing: border-box; }
+	body { margin: 0; background: var(--bg); color: var(--text); font: 15px system-ui, -apple-system, "Segoe UI", sans-serif; }
+	a { color: var(--blue); text-decoration: none; }
+	.app { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
+	nav { border-right: 1px solid var(--line); padding: 16px 12px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+	nav .logo { font-size: 20px; font-weight: 800; padding: 4px 12px 16px; }
+	nav button, nav a[data-page] { display: flex; align-items: center; gap: 12px; width: 100%; padding: 7px 12px; border: 0; border-radius: 999px; background: none; color: var(--text); font: inherit; font-size: 15px; text-align: left; text-decoration: none; cursor: pointer; }
+	nav button:hover, nav a[data-page]:hover { background: var(--panel); }
+	nav button.on { font-weight: 700; }
+	nav .ghead { margin: 14px 12px 4px; color: var(--dim); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; }
+	nav .who { margin-top: 24px; padding: 0 12px; color: var(--dim); font-size: 13px; }
+	main { padding: 20px 24px 64px; width: 100%; max-width: 1200px; min-width: 0; margin: 0 auto; }
+	h1 { margin: 0 0 16px; font-size: 22px; }
+	h2 { margin: 24px 0 10px; font-size: 17px; }
+	.dim { color: var(--dim); }
+	.small { font-size: 13px; }
+	.bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
+	.btn { padding: 8px 16px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
+	.btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+	.btn.danger { color: var(--red); border-color: var(--red); }
+	.btn:disabled { opacity: .5; cursor: default; }
+	input, select, textarea { padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; }
+	textarea { width: 100%; min-height: 90px; }
+	.field { display: grid; gap: 4px; margin-bottom: 12px; }
+	.field label { color: var(--dim); font-size: 13px; }
+	.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+	.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: grid; gap: 2px; }
+	.card .v { font-size: 26px; font-weight: 800; }
+	.card .d.up { color: var(--green); }
+	.card .d.down { color: var(--red); }
+	.box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+	.table { width: 100%; border-collapse: collapse; }
+	.table th { text-align: left; color: var(--dim); font-weight: 400; font-size: 13px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+	.table td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: middle; overflow-wrap: anywhere; }
+	.pill { display: inline-block; padding: 1px 9px; border-radius: 999px; border: 1px solid var(--line); font-size: 12px; }
+	.pill.gold { color: var(--gold); border-color: var(--gold); }
+	#toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 18px; display: none; z-index: 9; }
+	.err { color: var(--red); }
+	.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+	.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+	@media (max-width: 760px) { .app { grid-template-columns: 64px minmax(0, 1fr); } nav button span, nav a[data-page] span, nav .who, nav .logo span { display: none; } .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="app">
+	<nav id="nav">
+		<div class="logo">Cluck <span>Business</span></div>
+		<div class="ghead">Analytics</div>
+		<button data-tab="overview" class="on"><span>Overview</span></button>
+		<button data-tab="content"><span>Content</span></button>
+		<button data-tab="audience"><span>Audience</span></button>
+		<button data-tab="affiliates"><span>Affiliates</span></button>
+		<div class="ghead">Organisation</div>
+		<button data-tab="jobs"><span>Jobs</span></button>
+		<button data-tab="radar"><span>Radar</span></button>
+		<button data-tab="support"><span>Support</span></button>
+		<button data-tab="impersonation"><span>Impersonation</span></button>
+		<button data-tab="profile"><span>Profile</span></button>
+		<button data-tab="hashflag"><span>Hashflag</span></button>
+		<div class="ghead">More</div>
+		<a data-page href="/handles"><span>Handles</span></a>
+		<a data-page href="/ads-manager"><span>Ads Manager</span></a>
+		<a data-page href="/giveaways"><span>Giveaways</span></a>
+		<a data-page href="/jobs"><span>Public jobs page</span></a>
+		<div class="who" id="who"></div>
+	</nav>
+	<main id="main"><p class="dim">Loading…</p></main>
+</div>
+<div id="toast"></div>
+<script>
+const csrf = (document.cookie.match(/(?:^|; )ct0=([^;]+)/) || [])[1] || "";
+const $ = (s, r) => (r || document).querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+const usd = (c) => { const n = Number(c || 0); return "$" + Math.floor(n / 100).toLocaleString("en-US") + "." + String(Math.abs(n) % 100).padStart(2, "0"); };
+const when = (d) => new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+async function api(action, body) {
+	const r = await fetch("/business/api/" + action, { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf }, body: JSON.stringify(body || {}) });
+	const out = await r.json().catch(() => ({}));
+	if (!r.ok) throw new Error(out.error || "Something went wrong.");
+	return out;
+}
+function toast(msg, bad) {
+	const t = $("#toast");
+	t.textContent = msg;
+	t.style.display = "block";
+	t.style.color = bad ? "var(--red)" : "var(--text)";
+	clearTimeout(t._h);
+	t._h = setTimeout(() => (t.style.display = "none"), 3200);
+}
+async function act(fn, ok) {
+	try { const out = await fn(); if (ok) toast(ok); return out; }
+	catch (e) { toast(e.message, true); throw e; }
+}
+function chart(points, label) {
+	const max = Math.max(1, ...points.map((p) => p.n));
+	const w = 560, h = 110, pad = 6;
+	const step = points.length > 1 ? (w - pad * 2) / (points.length - 1) : 0;
+	const coords = points.map((p, i) => (pad + i * step).toFixed(1) + "," + (h - pad - (p.n / max) * (h - pad * 2)).toFixed(1)).join(" ");
+	return '<div class="box"><p class="dim small">' + esc(label) + '</p><svg viewBox="0 0 ' + w + " " + h + '" width="100%" height="' + h + '" role="img" aria-label="' + esc(label) + '"><polyline points="' + coords + '" fill="none" stroke="var(--blue)" stroke-width="2"/></svg></div>';
+}
+function delta(cur, prev) {
+	if (!prev) return cur ? '<span class="d up">new</span>' : '<span class="d">—</span>';
+	const pct = Math.round(((cur - prev) / prev) * 100);
+	if (pct === 0) return '<span class="d">±0% vs previous</span>';
+	return '<span class="d ' + (pct > 0 ? "up" : "down") + '">' + (pct > 0 ? "▲ " : "▼ ") + Math.abs(pct) + "% vs previous</span>";
+}
+function statCard(label, value, sub) {
+	return '<div class="card"><span class="dim small">' + esc(label) + '</span><span class="v">' + esc(value) + "</span>" + (sub || "") + "</div>";
+}
+let state = { tab: "overview", days: 28, rollup: false, org: null };
+function rangeBar() {
+	return '<div class="bar">' + [7, 28, 90].map((d) => '<button class="btn" data-days="' + d + '"' + (state.days === d ? ' style="border-color:var(--blue);color:var(--blue)"' : "") + ">Last " + d + " days</button>").join("") +
+		'<label class="row small"><input type="checkbox" id="rollup"' + (state.rollup ? " checked" : "") + "> Include affiliates</label></div>";
+}
+function bindRange(main, rerender) {
+	main.querySelectorAll("[data-days]").forEach((b) => (b.onclick = () => { state.days = Number(b.dataset.days); rerender(); }));
+	const r = $("#rollup");
+	if (r) r.onchange = () => { state.rollup = r.checked; rerender(); };
+}
+
+const views = {
+	async overview(main) {
+		const d = await api("overview", { days: state.days, rollup: state.rollup });
+		const m = d.metrics, p = d.previous;
+		const rate = m.impressions ? ((m.engagements / m.impressions) * 100).toFixed(2) + "%" : "—";
+		main.innerHTML = "<h1>Overview</h1>" + rangeBar() +
+			'<div class="cards">' +
+			statCard("Impressions", fmt(m.impressions), delta(m.impressions, p.impressions)) +
+			statCard("Engagements", fmt(m.engagements), delta(m.engagements, p.engagements)) +
+			statCard("Engagement rate", rate, '<span class="d">engagements ÷ impressions</span>') +
+			statCard("Profile visits", fmt(m.profileVisits), delta(m.profileVisits, p.profileVisits)) +
+			statCard("Net new followers", fmt(m.follows - m.unfollows), delta(m.follows - m.unfollows, p.follows - p.unfollows)) +
+			statCard("Mentions", fmt(m.mentions), delta(m.mentions, p.mentions)) +
+			statCard("Posts made", fmt(m.posts), delta(m.posts, p.posts)) +
+			statCard("Media views", "Not tracked", '<span class="d">views per video or photo aren\'t recorded separately</span>') +
+			"</div><h2>Impressions</h2>" + chart(d.impressionsDaily, "Impressions per day") +
+			"<h2>Engagements</h2>" + chart(d.engagementsDaily, "Engagements per day") +
+			'<p class="dim small">Engagements: ' + fmt(m.likes) + " likes · " + fmt(m.reposts) + " reposts · " + fmt(m.replies) + " replies · " + fmt(m.quotes) + " quotes · " + fmt(m.bookmarks) + " bookmarks.</p>";
+		bindRange(main, () => views.overview(main));
+	},
+	async content(main) {
+		const d = await api("content", { days: state.days, rollup: state.rollup, sort: state.sort || "views" });
+		const sorts = ["recent", "views", "likes", "reposts", "replies", "bookmarks"];
+		main.innerHTML = "<h1>Content</h1>" + rangeBar() +
+			'<div class="bar"><span class="dim small">Sort:</span>' + sorts.map((s) => '<button class="btn" data-sort="' + s + '"' + ((state.sort || "views") === s ? ' style="border-color:var(--blue);color:var(--blue)"' : "") + ">" + s + "</button>").join("") + "</div>" +
+			(d.rows.length ? '<div class="scroll"><table class="table"><tr><th>Post</th><th>Views</th><th>Likes</th><th>Reposts</th><th>Replies</th><th>Bookmarks</th></tr>' +
+				d.rows.map((r) => "<tr><td><span class='dim small'>@" + esc(r.author) + " · " + when(r.created_at) + '</span><br>' + esc((r.text || "").slice(0, 200)) + (r.inCampaign ? ' <a class="pill gold" href="/ads-manager">In campaign</a>' : "") + "</td><td>" + fmt(r.views) + "</td><td>" + fmt(r.likes) + "</td><td>" + fmt(r.reposts) + "</td><td>" + fmt(r.replies) + "</td><td>" + fmt(r.bookmarks) + "</td></tr>").join("") + "</table></div>" : '<p class="dim">No posts in this range.</p>');
+		bindRange(main, () => views.content(main));
+		main.querySelectorAll("[data-sort]").forEach((b) => (b.onclick = () => { state.sort = b.dataset.sort; views.content(main); }));
+	},
+	async audience(main) {
+		const d = await api("audience", { days: state.days });
+		main.innerHTML = "<h1>Audience</h1>" + rangeBar() + "<h2>Follower growth</h2>" +
+			(d.growth.length ? chart(d.growth, "Net follower change (running total)") : '<p class="dim">No follows or unfollows in this range.</p>') +
+			"<h2>Who engages</h2>" + '<div class="cards">' + statCard("From verified accounts", fmt(d.verified)) + statCard("From unverified accounts", fmt(d.unverified)) + "</div>" +
+			'<p class="dim small">Age, gender and country aren\'t recorded for engagements here, so they aren\'t shown.</p><h2>Top engagers</h2>' +
+			(d.top.length ? d.top.map((u) => '<div class="box row" style="justify-content:space-between"><span><b>' + esc(u.name) + '</b> <a href="/' + esc(u.screen_name) + '">@' + esc(u.screen_name) + '</a></span><span class="dim">' + fmt(u.n) + " engagements</span></div>").join("") : '<p class="dim">No engagements in this range.</p>');
+		bindRange(main, () => views.audience(main));
+	},
+	async affiliates(main) {
+		const d = await api("affiliates", { days: state.days });
+		main.innerHTML = "<h1>Affiliates</h1>" + rangeBar() +
+			'<p class="dim">Manage affiliates themselves on the <a href="/account/organisation">Organisation page</a>.</p>' +
+			(d.affiliates.length ? '<table class="table"><tr><th>Account</th><th>Role</th><th>Impressions</th><th>Engagements</th><th>Posts</th></tr>' +
+				d.affiliates.map((a) => "<tr><td><b>" + esc(a.name) + '</b> <a href="/' + esc(a.screen_name) + '">@' + esc(a.screen_name) + "</a></td><td>" + (a.manager ? "manager" : "affiliate") + "</td><td>" + fmt(a.impressions) + "</td><td>" + fmt(a.engagements) + "</td><td>" + fmt(a.posts) + "</td></tr>").join("") + "</table>" : '<p class="dim">No affiliates yet.</p>');
+		bindRange(main, () => views.affiliates(main));
+	},
+	async jobs(main) {
+		const d = await api("jobs");
+		main.innerHTML = "<h1>Jobs</h1>" +
+			'<p class="dim">Jobs you post show on the public <a href="/jobs">/jobs</a> page. (Giveaways are separate — see <a href="/giveaways">Giveaways</a>.)</p>' +
+			'<div class="box"><h2 style="margin-top:0">Post a job</h2>' +
+			'<div class="field"><label>Title</label><input id="jt" maxlength="120"></div>' +
+			'<div class="field"><label>Description</label><textarea id="jd"></textarea></div>' +
+			'<div class="grid2"><div class="field"><label>Location</label><input id="jl" placeholder="Remote, or a place"></div>' +
+			'<div class="field"><label>Type</label><select id="jk">' + ["Full-time", "Part-time", "Contract", "Internship", "Volunteer"].map((k) => "<option>" + k + "</option>").join("") + "</select></div></div>" +
+			'<div class="field"><label>Apply link (optional)</label><input id="ju" placeholder="https://"></div>' +
+			'<div class="field"><label>Or apply by messaging (handle, optional)</label><input id="jh" placeholder="@handle"></div>' +
+			'<button class="btn primary" id="jcreate">Post job</button></div><h2>Your jobs</h2>' +
+			(d.jobs.length ? d.jobs.map((j) => '<div class="box"><div class="row" style="justify-content:space-between"><span><b>' + esc(j.title) + '</b> <span class="dim small">' + esc(j.kind) + (j.location ? " · " + esc(j.location) : "") + " · " + esc(j.status) + '</span></span><span class="row"><button class="btn" data-toggle="' + esc(j.id) + '">' + (j.status === "open" ? "Close" : "Reopen") + '</button><button class="btn danger" data-del="' + esc(j.id) + '">Delete</button></span></div>' + (j.description ? "<p>" + esc(j.description) + "</p>" : "") + '<span class="dim small">Posted ' + when(j.created_at) + "</span></div>").join("") : '<p class="dim">No jobs yet.</p>');
+		$("#jcreate").onclick = () => act(async () => { await api("jobCreate", { title: $("#jt").value, description: $("#jd").value, location: $("#jl").value, kind: $("#jk").value, apply_url: $("#ju").value, apply_handle: $("#jh").value }); views.jobs(main); }, "Job posted");
+		main.querySelectorAll("[data-toggle]").forEach((b) => (b.onclick = () => act(async () => { await api("jobToggle", { id: b.dataset.toggle }); views.jobs(main); }, "Job updated")));
+		main.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => { if (confirm("Delete this job?")) act(async () => { await api("jobDelete", { id: b.dataset.del }); views.jobs(main); }, "Job deleted"); }));
+	},
+	async radar(main) {
+		const d = await api("radar");
+		main.innerHTML = "<h1>Radar</h1>" + '<p class="dim">Saved keyword searches over posts on this instance. Up to 10.</p>' +
+			(d.searches.length < 10 ? '<div class="bar"><input id="rk" maxlength="100" placeholder="A word or phrase" style="flex:1"><button class="btn primary" id="radd">Save search</button></div>' : '<p class="dim">You have 10 saved searches.</p>') +
+			d.searches.map((s) => '<div class="box"><div class="row" style="justify-content:space-between"><span><b>' + esc(s.keyword) + '</b> <span class="dim small">' + fmt(s.weekCount) + ' matching posts in the last 7 days</span></span><button class="btn danger" data-rdel="' + esc(s.id) + '">Remove</button></div>' +
+				(s.posts.length ? s.posts.map((p) => '<p><a href="/' + esc(p.screen_name) + '/status/' + esc(p.id) + '">@' + esc(p.screen_name) + '</a> <span class="dim small">' + when(p.created_at) + "</span><br>" + esc((p.text || "").slice(0, 240)) + "</p>").join("") : '<p class="dim">No matching posts yet.</p>') + "</div>").join("");
+		if ($("#radd")) $("#radd").onclick = () => act(async () => { await api("radarAdd", { keyword: $("#rk").value }); views.radar(main); }, "Search saved");
+		main.querySelectorAll("[data-rdel]").forEach((b) => (b.onclick = () => act(async () => { await api("radarDelete", { id: b.dataset.rdel }); views.radar(main); }, "Search removed")));
+	},
+	async support(main) {
+		const d = await api("support", state.ticket ? { ticket: state.ticket } : {});
+		if (d.ticket) {
+			const t = d.ticket;
+			main.innerHTML = '<p><a href="#" id="back">&larr; All tickets</a></p><h1>' + esc(t.subject) + '</h1><p class="dim">Priority: ' + esc(t.priority) + " · status: " + esc(t.status) + " · opened " + when(t.created_at) + "</p>" +
+				d.messages.map((m) => '<div class="box"><span class="dim small">' + (m.staff ? "Support team" : "@" + esc(m.screen_name || "")) + " · " + when(m.created_at) + "</span><p>" + esc(m.body) + "</p></div>").join("") +
+				(t.status !== "closed" ? '<div class="field"><label>Reply</label><textarea id="treply"></textarea></div><button class="btn primary" id="tsend">Send reply</button>' : '<p class="dim">This ticket is closed.</p>');
+			$("#back").onclick = (e) => { e.preventDefault(); state.ticket = null; views.support(main); };
+			if ($("#tsend")) $("#tsend").onclick = () => act(async () => { await api("ticketReply", { ticket: t.id, body: $("#treply").value }); views.support(main); }, "Reply sent");
+			return;
+		}
+		main.innerHTML = "<h1>Support</h1>" + '<p class="dim">Priority support for gold organisations: the support team sees these first.</p>' +
+			'<div class="box"><div class="field"><label>Subject</label><input id="tsubj" maxlength="200"></div><div class="field"><label>What do you need?</label><textarea id="tbody"></textarea></div><button class="btn primary" id="tcreate">Open ticket</button></div><h2>Your tickets</h2>' +
+			(d.tickets.length ? d.tickets.map((t) => '<div class="box row" style="justify-content:space-between"><span><a href="#" data-ticket="' + esc(t.id) + '"><b>' + esc(t.subject) + '</b></a> <span class="dim small">' + esc(t.status) + " · " + when(t.updated_at) + '</span></span><span class="dim small">' + esc(t.priority) + " priority</span></div>").join("") : '<p class="dim">No tickets yet.</p>');
+		$("#tcreate").onclick = () => act(async () => { await api("ticketCreate", { subject: $("#tsubj").value, body: $("#tbody").value }); views.support(main); }, "Ticket opened");
+		main.querySelectorAll("[data-ticket]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); state.ticket = a.dataset.ticket; views.support(main); }));
+	},
+	async impersonation(main) {
+		const d = await api("impersonation");
+		main.innerHTML = "<h1>Impersonation watch</h1>" + '<p class="dim">Local accounts with a handle or name close to this organisation\'s, affiliates excluded. Detection only — nothing here acts on them.</p>' +
+			(d.accounts.length ? d.accounts.map((u) => '<div class="box row" style="justify-content:space-between"><span><b>' + esc(u.name) + '</b> <a href="/' + esc(u.screen_name) + '">@' + esc(u.screen_name) + '</a> <span class="dim small">' + esc(u.status) + '</span></span><a href="/admin#user/' + esc(u.id) + '">Open in admin</a></div>').join("") : '<p class="dim">No lookalikes found.</p>');
+	},
+	async profile(main) {
+		const d = await api("profile");
+		const p = d.profile;
+		main.innerHTML = "<h1>Profile spotlight</h1>" + '<p class="dim">Shown on your <a href="/account/organisation">Organisation page</a>.</p>' +
+			'<div class="field"><label>Label (a short tagline)</label><input id="plabel" maxlength="80" value="' + esc(p.label) + '"></div>' +
+			'<div class="field"><label>Category</label><input id="pcat" maxlength="80" value="' + esc(p.category) + '"></div>' +
+			'<div class="field"><label>Location</label><input id="ploc" maxlength="120" value="' + esc(p.location) + '"></div>' +
+			'<div class="field"><label>Hours</label><input id="phours" maxlength="120" value="' + esc(p.hours) + '"></div>' +
+			'<div class="field"><label>Contact email</label><input id="pemail" maxlength="254" value="' + esc(p.contact_email) + '"></div>' +
+			'<label class="row"><input type="checkbox" id="psum"' + (p.summary_opt_in ? " checked" : "") + "> Email me a monthly summary of the dashboard" + (p.summary_last_sent_at ? ' <span class="dim small">(last sent ' + when(p.summary_last_sent_at) + ")</span>" : "") + "</label>" +
+			'<div class="bar" style="margin-top:14px"><button class="btn primary" id="psave">Save profile</button><button class="btn" id="pnow">Send summary now</button></div>';
+		$("#psave").onclick = () => act(async () => { await api("profileSave", { label: $("#plabel").value, category: $("#pcat").value, location: $("#ploc").value, hours: $("#phours").value, contact_email: $("#pemail").value, summary_opt_in: $("#psum").checked }); }, "Profile saved");
+		$("#pnow").onclick = () => act(() => api("summaryNow"), "Summary sent");
+	},
+	async hashflag(main) {
+		const d = await api("hashflag");
+		main.innerHTML = "<h1>Branded hashflag</h1>" +
+			'<p class="dim">A hashflag for your organisation costs <b>' + usd(d.price) + '</b> in Equicoins, taken from the organisation\'s wallet when you submit. Staff review it: if they say no, the coins come back; if they say yes, the hashflag is live for 30 days. One live hashflag per organisation — a swap is a new paid submission.</p>' +
+			'<div class="box"><div class="field"><label>Hashtag</label><input id="hh" placeholder="#YourTag" maxlength="101"></div>' +
+			'<div class="field"><label>Emoji image (PNG, GIF or WebP, up to 512×512 and 256 KB)</label><input type="file" id="hm" accept="image/png,image/gif,image/webp"></div>' +
+			'<button class="btn primary" id="hsub">Submit and pay ' + usd(d.price) + "</button></div><h2>Your submissions</h2>" +
+			(d.submissions.length ? '<table class="table"><tr><th>Hashtag</th><th>Price</th><th>Status</th><th>Submitted</th><th>Live until</th></tr>' + d.submissions.map((s) => "<tr><td>#" + esc(s.hashtag) + "</td><td>" + usd(s.price_cents) + "</td><td>" + esc(s.status) + "</td><td>" + when(s.created_at) + "</td><td>" + (s.ends_at ? when(s.ends_at) : "—") + "</td></tr>").join("") + "</table>" : '<p class="dim">None yet.</p>');
+		const read = (file) => new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(r.result.split(",")[1]); r.onerror = () => fail(new Error("Couldn't read the file.")); r.readAsDataURL(file); });
+		$("#hsub").onclick = () => act(async () => {
+			const f = $("#hm").files[0];
+			if (!f) throw new Error("Choose an emoji image.");
+			await api("hashflagSubmit", { hashtag: $("#hh").value, emoji: await read(f) });
+			views.hashflag(main);
+		}, "Submitted for review");
+	},
+};
+
+async function boot() {
+	const main = $("#main");
+	let me;
+	try { me = await api("me"); } catch (e) { main.innerHTML = '<p class="err">' + esc(e.message) + "</p>"; return; }
+	if (!me.org) {
+		main.innerHTML = "<h1>Business</h1>" + '<p class="dim">The business console is for organisations (accounts with the gold or grey government badge) and the managers they add. See <a href="/account/organisation">Organisation</a> for your affiliations.</p>';
+		return;
+	}
+	state.org = me.org;
+	$("#who").innerHTML = "<b>" + esc(me.org.name) + '</b><br><a href="/' + esc(me.org.screen_name) + '">@' + esc(me.org.screen_name) + "</a>" + (me.org.self ? "" : "<br>(you manage this organisation)");
+	document.querySelectorAll("nav button[data-tab]").forEach((b) => (b.onclick = () => {
+		document.querySelectorAll("nav button[data-tab]").forEach((x) => x.classList.toggle("on", x === b));
+		state.tab = b.dataset.tab;
+		views[state.tab](main).catch((e) => toast(e.message, true));
+	}));
+	views.overview(main).catch((e) => toast(e.message, true));
+}
+boot();
+</script>
+</body>
+</html>

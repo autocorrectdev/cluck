@@ -13,10 +13,11 @@ import type { Viewer } from "./auth";
 import { sql } from "./db";
 import { newId } from "./ids";
 import { isReserved, usernameProblem } from "./invites";
-import { economy, formatCents } from "./money";
+import { economy, formatCents, houseProceeds } from "./money";
 import { blockedNameIn, normalizeName } from "./names";
 import { managedOrg, type Org } from "./org-manage";
 import { superadminNameHere } from "./superadmins";
+import { settings } from "./settings";
 import { isOrganizationSql } from "./users";
 
 const DAY = 86_400_000;
@@ -24,14 +25,14 @@ const isId = (v: string) => /^\d{1,19}$/.test(v);
 const fmt = (n: number) => n.toLocaleString("en-US");
 const when = (d: Date) => new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 
-const rangeOf = (url: URL) => {
+export const rangeOf = (url: URL) => {
 	const days = [7, 28, 90].includes(Number(url.searchParams.get("days"))) ? Number(url.searchParams.get("days")) : 28;
 	return { days, from: new Date(Date.now() - days * DAY), to: new Date() };
 };
 
 // every engagement event on the given accounts' posts and profiles, in the
 // union shape analytics.ts uses, so the two pages can never drift apart
-const eventsSql = (ids: string[], from: Date, to: Date) => sql`
+export const eventsSql = (ids: string[], from: Date, to: Date) => sql`
 	select t.type, t.at, t.actor from (
 		select 'Displayed' as type, v.created_at as at, v.user_id as actor from post_views v join posts p on p.id = v.post_id
 			where p.user_id = any(${sql.array(ids, "INT8")}) and v.user_id <> p.user_id
@@ -52,7 +53,7 @@ const eventsSql = (ids: string[], from: Date, to: Date) => sql`
 
 type Metrics = { impressions: number; engagements: number; likes: number; reposts: number; replies: number; quotes: number; bookmarks: number; profileVisits: number; follows: number; unfollows: number; posts: number; mentions: number };
 
-async function metrics(ids: string[], from: Date, to: Date): Promise<Metrics> {
+export async function metrics(ids: string[], from: Date, to: Date): Promise<Metrics> {
 	if (!ids.length) return { impressions: 0, engagements: 0, likes: 0, reposts: 0, replies: 0, quotes: 0, bookmarks: 0, profileVisits: 0, follows: 0, unfollows: 0, posts: 0, mentions: 0 };
 	const rows = await sql`select t.type, count(*)::int as n from (${eventsSql(ids, from, to)}) t group by 1`;
 	const by = new Map<string, number>((rows as any[]).map((r) => [r.type, r.n]));
@@ -78,7 +79,7 @@ async function metrics(ids: string[], from: Date, to: Date): Promise<Metrics> {
 }
 
 // one metric per day, oldest first, days with nothing in them filled with 0
-async function daily(ids: string[], from: Date, to: Date, types: string[]): Promise<{ day: string; n: number }[]> {
+export async function daily(ids: string[], from: Date, to: Date, types: string[]): Promise<{ day: string; n: number }[]> {
 	const rows = await sql`select date_trunc('day', t.at) as day, count(*)::int as n from (${eventsSql(ids, from, to)}) t where t.type = any(${sql.array(types, "TEXT")}) group by 1 order by 1`;
 	const by = new Map((rows as any[]).map((r) => [new Date(r.day).toISOString().slice(0, 10), r.n]));
 	const out: { day: string; n: number }[] = [];
@@ -86,7 +87,7 @@ async function daily(ids: string[], from: Date, to: Date, types: string[]): Prom
 	return out;
 }
 
-const chart = (points: { day: string; n: number }[], label: string) => {
+export const chart = (points: { day: string; n: number }[], label: string) => {
 	const max = Math.max(1, ...points.map((p) => p.n));
 	const w = 560, h = 110, pad = 6;
 	const step = points.length > 1 ? (w - pad * 2) / (points.length - 1) : 0;
@@ -95,9 +96,9 @@ const chart = (points: { day: string; n: number }[], label: string) => {
 <p class="meta">${esc(points[0]?.day ?? "")} – ${esc(points[points.length - 1]?.day ?? "")} · peak ${fmt(max === 1 && !points.some((p) => p.n) ? 0 : max)} a day</p></div>`;
 };
 
-const card = (label: string, value: string, sub = "") => `<div class="card"><span class="dim">${esc(label)}</span><b style="font-size:22px">${esc(value)}</b>${sub ? `<span class="meta">${esc(sub)}</span>` : ""}</div>`;
+export const card = (label: string, value: string, sub = "") => `<div class="card"><span class="dim">${esc(label)}</span><b style="font-size:22px">${esc(value)}</b>${sub ? `<span class="meta">${esc(sub)}</span>` : ""}</div>`;
 
-async function affiliatesOf(orgId: string) {
+export async function affiliatesOf(orgId: string) {
 	return (await sql`select u.id::text, u.screen_name, u.name, a.manager from affiliations a join users u on u.id = a.user_id where a.org_id = ${orgId}::bigint order by a.manager desc, a.created_at`) as any[];
 }
 
@@ -151,7 +152,7 @@ ${chart(await daily(ids, from, to, ["Follow"]), "New followers per day")}`;
 
 const SORTS: Record<string, string> = { views: "views", likes: "likes", reposts: "reposts", replies: "replies", bookmarks: "bookmarks", recent: "id" };
 
-async function contentRows(ids: string[], from: Date, to: Date, sort: string) {
+export async function contentRows(ids: string[], from: Date, to: Date, sort: string) {
 	return (await sql`select p.id::text, p.text, p.created_at,
 		(select count(*)::int from post_views v where v.post_id = p.id and v.user_id <> p.user_id) as views,
 		(select count(*)::int from likes l where l.post_id = p.id and l.user_id <> p.user_id) as likes,
@@ -391,7 +392,7 @@ ${notice ? `<p>${esc(notice)}</p>` : ""}${error ? `<p class="error">${esc(error)
 // (names.ts and invites.ts), minus the daily rename limit and the held-
 // handle refusal: the listing itself is the entitlement to the name. Runs
 // inside the buyer's transaction.
-async function renameInTx(tx: typeof sql, user: { id: string; screen_name: string }, wanted: string): Promise<string | undefined> {
+export async function renameInTx(tx: typeof sql, user: { id: string; screen_name: string }, wanted: string): Promise<string | undefined> {
 	if (wanted === user.screen_name) return undefined;
 	const problem = usernameProblem(wanted);
 	if (problem) return problem;
@@ -416,6 +417,7 @@ export async function buyListing(viewer: Viewer, listingId: string): Promise<str
 		if (!ownHold && (l.price_cents == null || !l.approved)) throw new Error("That handle isn't for sale yet. Request it instead, and an admin will look.");
 		const price = ownHold ? 0 : Number(l.price_cents ?? 0);
 		const sellerId = l.seller_id ? String(l.seller_id) : null;
+		let commission = 0;
 		if (price > 0) {
 			await tx`insert into money_wallets (user_id, balance_cents) values (${viewer.id}::bigint, ${economy().starting_cents}) on conflict (user_id) do nothing`;
 			if (sellerId && sellerId !== viewer.id) await tx`insert into money_wallets (user_id, balance_cents) values (${sellerId}::bigint, ${economy().starting_cents}) on conflict (user_id) do nothing`;
@@ -424,9 +426,13 @@ export async function buyListing(viewer: Viewer, listingId: string): Promise<str
 			if (!mine || Number(mine.balance_cents) < price) throw new Error(`You don't have ${formatCents(price)} in Equicoins.`);
 			await tx`update money_wallets set balance_cents = balance_cents - ${price} where user_id = ${viewer.id}::bigint`;
 			if (sellerId && sellerId !== viewer.id) {
-				await tx`update money_wallets set balance_cents = balance_cents + ${price} where user_id = ${sellerId}::bigint`;
+				// the house's cut of the sale, at the price list's rate; the
+				// rest is the seller's, and both halves land in the ledger
+				commission = Math.floor((price * settings().prices.handle_sale_commission_pct) / 100);
+				await tx`update money_wallets set balance_cents = balance_cents + ${price - commission} where user_id = ${sellerId}::bigint`;
 				await tx`insert into money_transfers (id, sender_id, recipient_id, amount_cents, note, idem, federation_status)
-					values (${newId()}::bigint, ${viewer.id}::bigint, ${sellerId}::bigint, ${price}, ${`Handle purchase: @${l.handle}`}, ${`handle-${l.id}-${viewer.id}`}, 'complete')`;
+					values (${newId()}::bigint, ${viewer.id}::bigint, ${sellerId}::bigint, ${price - commission}, ${`Handle purchase: @${l.handle}`}, ${`handle-${l.id}-${viewer.id}`}, 'complete')`;
+				await houseProceeds(tx, viewer.id, commission, `Handle sale commission: @${l.handle}`, `handle-comm-${l.id}`);
 			}
 		}
 		// a handle that still belongs to a deactivated account is freed first:
@@ -448,8 +454,8 @@ export async function buyListing(viewer: Viewer, listingId: string): Promise<str
 			await tx`insert into handle_listings (id, handle, seller_id, only_user_id, status, expires_at)
 				values (${newId()}::bigint, ${old}, ${viewer.id}::bigint, ${viewer.id}::bigint, 'reserved', now() + interval '30 days')`;
 		await tx`update handle_listings set status = 'sold' where id = ${l.id}::bigint`;
-		await tx`insert into handle_sales (id, listing_id, handle, buyer_id, seller_id, price_cents, old_handle)
-			values (${newId()}::bigint, ${l.id}::bigint, ${String(l.handle)}, ${viewer.id}::bigint, ${sellerId}::bigint, ${price}, ${old})`;
+		await tx`insert into handle_sales (id, listing_id, handle, buyer_id, seller_id, price_cents, old_handle, commission_cents)
+			values (${newId()}::bigint, ${l.id}::bigint, ${String(l.handle)}, ${viewer.id}::bigint, ${sellerId}::bigint, ${price}, ${old}, ${commission})`;
 		return `Your handle is now @${l.handle}. Your old handle, @${old}, is reserved for you for 30 days.`;
 	});
 }

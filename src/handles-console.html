@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Handles · {{instance}}</title>
+<link rel="icon" type="image/png" href="/public/favicon.png">
+<style>
+	:root { --bg: #000; --panel: #16181c; --line: #2f3336; --text: #e7e9ea; --dim: #71767b; --blue: #1d9bf0; --red: #f4212e; --green: #00ba7c; --gold: #e2b719; }
+	* { box-sizing: border-box; }
+	body { margin: 0; background: var(--bg); color: var(--text); font: 15px system-ui, -apple-system, "Segoe UI", sans-serif; }
+	a { color: var(--blue); text-decoration: none; }
+	.app { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
+	nav { border-right: 1px solid var(--line); padding: 16px 12px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+	nav .logo { font-size: 20px; font-weight: 800; padding: 4px 12px 16px; }
+	nav button, nav a[data-page] { display: flex; align-items: center; gap: 12px; width: 100%; padding: 7px 12px; border: 0; border-radius: 999px; background: none; color: var(--text); font: inherit; font-size: 15px; text-align: left; text-decoration: none; cursor: pointer; }
+	nav button:hover, nav a[data-page]:hover { background: var(--panel); }
+	nav button.on { font-weight: 700; }
+	nav .ghead { margin: 14px 12px 4px; color: var(--dim); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px; }
+	nav .who { margin-top: 24px; padding: 0 12px; color: var(--dim); font-size: 13px; }
+	main { padding: 20px 24px 64px; width: 100%; max-width: 1200px; min-width: 0; margin: 0 auto; }
+	h1 { margin: 0 0 16px; font-size: 22px; }
+	h2 { margin: 24px 0 10px; font-size: 17px; }
+	.dim { color: var(--dim); }
+	.small { font-size: 13px; }
+	.bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
+	.btn { padding: 8px 16px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
+	.btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+	.btn.danger { color: var(--red); border-color: var(--red); }
+	.btn:disabled { opacity: .5; cursor: default; }
+	input, select, textarea { padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; }
+	textarea { width: 100%; min-height: 90px; }
+	.field { display: grid; gap: 4px; margin-bottom: 12px; }
+	.field label { color: var(--dim); font-size: 13px; }
+	.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+	.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: grid; gap: 2px; }
+	.card .v { font-size: 26px; font-weight: 800; }
+	.card .d.up { color: var(--green); }
+	.card .d.down { color: var(--red); }
+	.box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+	.table { width: 100%; border-collapse: collapse; }
+	.table th { text-align: left; color: var(--dim); font-weight: 400; font-size: 13px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+	.table td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: middle; overflow-wrap: anywhere; }
+	.pill { display: inline-block; padding: 1px 9px; border-radius: 999px; border: 1px solid var(--line); font-size: 12px; }
+	.pill.gold { color: var(--gold); border-color: var(--gold); }
+	#toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 18px; display: none; z-index: 9; }
+	.err { color: var(--red); }
+	.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+	.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+	@media (max-width: 760px) { .app { grid-template-columns: 64px minmax(0, 1fr); } nav button span, nav a[data-page] span, nav .who, nav .logo span { display: none; } .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="app">
+	<nav id="nav">
+		<div class="logo">Cluck <span>Handles</span></div>
+		<div class="ghead">Marketplace</div>
+		<button data-tab="browse" class="on"><span>Browse</span></button>
+		<button data-tab="auctions"><span>Auctions</span></button>
+		<button data-tab="requests"><span>Requests</span></button>
+		<button data-tab="mine"><span>My Handles</span></button>
+		<button data-tab="admin" id="adminTab" hidden><span>Admin</span></button>
+		<div class="ghead">More</div>
+		<a data-page href="/business"><span>Business console</span></a>
+		<a data-page href="/giveaways"><span>Giveaways</span></a>
+		<div class="who" id="who"></div>
+	</nav>
+	<main id="main"><p class="dim">Loading…</p></main>
+</div>
+<div id="toast"></div>
+<script>
+const csrf = (document.cookie.match(/(?:^|; )ct0=([^;]+)/) || [])[1] || "";
+const $ = (s, r) => (r || document).querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+const usd = (c) => { const n = Number(c || 0); return "$" + Math.floor(n / 100).toLocaleString("en-US") + "." + String(Math.abs(n) % 100).padStart(2, "0"); };
+const when = (d) => new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+const dollars = (v) => { const m = /^\$?(\d{1,9})(?:\.(\d{1,2}))?$/.exec(String(v).trim().replace(/,/g, "")); return m ? Number(m[1]) * 100 + Number((m[2] || "").padEnd(2, "0")) : null; };
+async function api(action, body) {
+	const r = await fetch("/handles/api/" + action, { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf }, body: JSON.stringify(body || {}) });
+	const out = await r.json().catch(() => ({}));
+	if (!r.ok) throw new Error(out.error || "Something went wrong.");
+	return out;
+}
+function toast(msg, bad) { const t = $("#toast"); t.textContent = msg; t.style.display = "block"; t.style.color = bad ? "var(--red)" : "var(--text)"; clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = "none"), 3200); }
+async function act(fn, ok) { try { const out = await fn(); if (ok) toast(ok); return out; } catch (e) { toast(e.message, true); throw e; } }
+let state = { staff: false, prices: null, me: null };
+function countdown(ends) {
+	const ms = new Date(ends).getTime() - Date.now();
+	if (ms <= 0) return "ended";
+	const s = Math.floor(ms / 1000);
+	const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
+	return (d ? d + "d " : "") + (h ? h + "h " : "") + m + "m " + ss + "s left";
+}
+
+const views = {
+	async browse(main) {
+		const d = await api("browse");
+		const fee = state.prices ? state.prices.handle_request_fee_cents : 0;
+		main.innerHTML = "<h1>Handle marketplace</h1>" +
+			'<p class="dim">Handles for sale in Equicoins. Buying one renames your account to it; your old handle stays reserved for you for 30 days. Your balance: <b>' + usd(state.balance) + '</b>.</p>' +
+			'<div class="box"><h2 style="margin-top:0">Request a handle</h2><p class="dim small">Ask for a handle that isn\'t listed. You can attach an Equicoin offer: it is held in escrow (plus the ' + usd(fee) + ' request fee) until the request is decided, and refunded in full if it\'s declined, withdrawn or expires after 30 days. Handles of active accounts go to their owner, who can only accept by moving to a new handle themselves; handles of deactivated or unregistered accounts go to the admin queue.</p>' +
+			'<div class="grid2"><div class="field"><label>Handle</label><input id="rh" placeholder="@handle" maxlength="15"></div>' +
+			'<div class="field"><label>Offer ($) — optional</label><input id="ro" inputmode="decimal" placeholder="0"></div></div>' +
+			'<div class="field"><label>Note (optional)</label><input id="rn" maxlength="500"></div>' +
+			'<button class="btn primary" id="rgo">Send request</button></div><h2>Listed handles</h2>' +
+			(d.listings.length ? d.listings.map((l) => {
+				const canBuy = l.mine ? !l.seller_id || String(l.seller_id) === state.me.id : l.price_cents != null && l.approved;
+				return '<div class="box row" style="justify-content:space-between"><span><b>@' + esc(l.handle) + '</b> <span class="dim small">' + (l.price_cents != null ? usd(l.price_cents) : "price on request") + (l.mine ? " · reserved for you" : "") + (l.source_user_id ? " · from a deactivated account" : "") + '</span></span>' +
+					(canBuy ? '<button class="btn primary" data-buy="' + esc(l.id) + '">' + (l.mine ? "Take it back" : "Buy") + "</button>" : '<button class="btn" data-req="' + esc(l.id) + '">Request</button>') + "</div>";
+			}).join("") : '<p class="dim">Nothing listed right now.</p>');
+		$("#rgo").onclick = () => act(async () => {
+			const offer = $("#ro").value.trim() ? dollars($("#ro").value) : 0;
+			if (offer === null) throw new Error("The offer is an amount like 25 or 25.50.");
+			await api("request", { handle: $("#rh").value, offerCents: offer, note: $("#rn").value });
+			views.browse(main);
+		}, "Request sent");
+		main.querySelectorAll("[data-buy]").forEach((b) => (b.onclick = () => { if (confirm("Buy this handle? Your account is renamed to it.")) act(async () => { const out = await api("buy", { listing: b.dataset.buy }); toast(out.notice); views.browse(main); }); }));
+		main.querySelectorAll("[data-req]").forEach((b) => (b.onclick = () => act(async () => { await api("request", { listingId: b.dataset.req, offerCents: 0 }); }, "Request sent")));
+	},
+	async auctions(main) {
+		const d = await api("auctions");
+		main.innerHTML = "<h1>Auctions</h1>" + '<p class="dim">Bids are escrowed the moment you make them; being outbid refunds you at once. A bid in the last 5 minutes extends the auction by 5 minutes. The winner\'s old handle stays reserved for them for 30 days.</p>' +
+			(d.auctions.length ? d.auctions.map((a) => '<div class="box"><div class="row" style="justify-content:space-between"><span><b>@' + esc(a.handle) + '</b> <span class="dim small">' + esc(a.status) + '</span></span>' +
+				(a.status === "open" ? '<span class="pill gold" data-count="' + esc(a.ends_at) + '">' + countdown(a.ends_at) + "</span>" : "") + "</div>" +
+				'<p class="dim">Starts at ' + usd(a.start_cents) + (a.high_bid_cents != null ? " · high bid <b>" + usd(a.high_bid_cents) + "</b> by @" + esc(a.high_bidder || "") + (a.mine ? " (you)" : "") : " · no bids yet") + "</p>" +
+				(a.status === "open" ? '<div class="bar"><input data-bidamt="' + esc(a.id) + '" inputmode="decimal" placeholder="Your bid ($)" style="flex:1"><button class="btn primary" data-bid="' + esc(a.id) + '">Bid</button>' + (state.staff ? '<button class="btn danger" data-cancel="' + esc(a.id) + '">Cancel auction</button>' : "") + "</div>" : "") + "</div>").join("") : '<p class="dim">No auctions right now.</p>');
+		const tick = () => main.querySelectorAll("[data-count]").forEach((el) => (el.textContent = countdown(el.dataset.count)));
+		clearInterval(state._tick);
+		state._tick = setInterval(tick, 1000);
+		main.querySelectorAll("[data-bid]").forEach((b) => (b.onclick = () => act(async () => {
+			const amt = dollars(main.querySelector('[data-bidamt="' + b.dataset.bid + '"]').value);
+			if (amt === null) throw new Error("Bid an amount like 25 or 25.50.");
+			const out = await api("bid", { auction: b.dataset.bid, amountCents: amt });
+			toast("You are the high bidder at " + usd(out.high) + (out.extended ? " — auction extended by 5 minutes" : ""));
+			views.auctions(main);
+		})));
+		main.querySelectorAll("[data-cancel]").forEach((b) => (b.onclick = () => { if (confirm("Cancel this auction? The high bid is refunded.")) act(async () => { await api("adminCancelAuction", { id: b.dataset.cancel }); views.auctions(main); }, "Auction cancelled"); }));
+	},
+	async requests(main) {
+		const d = await api("requests");
+		const row = (r, actions) => '<div class="box"><div class="row" style="justify-content:space-between"><span><b>@' + esc(r.handle) + '</b> <span class="dim small">' + esc(r.status) + (r.offer_cents ? " · offer " + usd(r.offer_cents) : "") + (r.fee_cents ? " · fee " + usd(r.fee_cents) : "") + " · " + when(r.created_at) + (r.expires_at && r.status === "pending" ? " · expires " + when(r.expires_at) : "") + '</span></span><span class="row">' + actions + "</span></div>" + (r.note ? '<p class="dim">' + esc(r.note) + "</p>" : "") + "</div>";
+		main.innerHTML = "<h1>Requests</h1><h2>Offers for your handle</h2>" +
+			(d.offers.length ? d.offers.map((r) => row(r, r.status === "pending" ? '<input data-newhandle="' + esc(r.id) + '" placeholder="Your new handle" maxlength="15" style="width:150px"><button class="btn primary" data-accept="' + esc(r.id) + '">Accept &amp; swap</button><button class="btn danger" data-decline="' + esc(r.id) + '">Decline</button>' : "")).join("") : '<p class="dim">No offers.</p>') +
+			'<p class="dim small">Accepting means you move to the new handle you type (it must be available), the buyer takes your current handle, and the offer lands in your wallet minus the house commission.</p><h2>Requests you made</h2>' +
+			(d.made.length ? d.made.map((r) => row(r, r.status === "pending" ? '<button class="btn" data-withdraw="' + esc(r.id) + '">Withdraw</button>' : "")).join("") : '<p class="dim">None yet.</p>') +
+			(state.staff ? "<h2>Admin queue</h2>" + (d.queue.length ? d.queue.map((r) => row(r, r.status === "pending" ? '<button class="btn primary" data-aapprove="' + esc(r.id) + '">Approve</button><button class="btn danger" data-adeny="' + esc(r.id) + '">Deny</button>' : "")).join("") : '<p class="dim">Nothing waiting.</p>') : "");
+		main.querySelectorAll("[data-accept]").forEach((b) => (b.onclick = () => { if (confirm("Swap handles? You move to the new handle and the buyer takes yours.")) act(async () => { const out = await api("accept", { id: b.dataset.accept, newHandle: main.querySelector('[data-newhandle="' + b.dataset.accept + '"]').value }); toast(out.notice); views.requests(main); }); }));
+		main.querySelectorAll("[data-decline]").forEach((b) => (b.onclick = () => act(async () => { await api("decline", { id: b.dataset.decline }); views.requests(main); }, "Declined — escrow refunded")));
+		main.querySelectorAll("[data-withdraw]").forEach((b) => (b.onclick = () => act(async () => { await api("withdraw", { id: b.dataset.withdraw }); views.requests(main); }, "Withdrawn — escrow refunded in full, fee included")));
+		main.querySelectorAll("[data-aapprove]").forEach((b) => (b.onclick = () => act(async () => { await api("adminDecideRequest", { id: b.dataset.aapprove, decision: "approve" }); views.requests(main); }, "Approved")));
+		main.querySelectorAll("[data-adeny]").forEach((b) => (b.onclick = () => act(async () => { await api("adminDecideRequest", { id: b.dataset.adeny, decision: "deny" }); views.requests(main); }, "Denied — escrow refunded")));
+	},
+	async mine(main) {
+		const d = await api("myHandles");
+		main.innerHTML = "<h1>My handles</h1>" + '<p class="dim">You are <b>@' + esc(state.me.screen_name) + "</b>.</p><h2>Reserved for you</h2>" +
+			(d.reserved.length ? d.reserved.map((l) => '<div class="box row" style="justify-content:space-between"><span><b>@' + esc(l.handle) + '</b> <span class="dim small">' + esc(l.status) + (l.expires_at ? " · until " + when(l.expires_at) : "") + '</span></span><button class="btn" data-take="' + esc(l.id) + '">Take it</button></div>').join("") : '<p class="dim">Nothing reserved.</p>') +
+			"<h2>Your sales and purchases</h2>" +
+			(d.sales.length ? '<table class="table"><tr><th>Handle</th><th>Price</th><th>Commission</th><th>When</th></tr>' + d.sales.map((s) => "<tr><td>@" + esc(s.handle) + "</td><td>" + usd(s.price_cents) + "</td><td>" + usd(s.commission_cents || 0) + "</td><td>" + when(s.created_at) + "</td></tr>").join("") + "</table>" : '<p class="dim">No sales yet.</p>');
+		main.querySelectorAll("[data-take]").forEach((b) => (b.onclick = () => act(async () => { const out = await api("buy", { listing: b.dataset.take }); toast(out.notice); views.mine(main); })));
+	},
+	async admin(main) {
+		const d = await api("adminData");
+		main.innerHTML = "<h1>Admin</h1>" +
+			'<div class="box"><h2 style="margin-top:0">Create a listing</h2><div class="grid2"><div class="field"><label>Handle</label><input id="lh" maxlength="15" placeholder="@handle"></div>' +
+			'<div class="field"><label>Price ($) — blank for price on request</label><input id="lp" inputmode="decimal"></div></div>' +
+			'<div class="field"><label>From deactivated account (optional)</label><select id="ls"><option value="">— none —</option>' + d.deactivated.map((u) => '<option value="' + esc(u.id) + '">@' + esc(u.screen_name) + " (deactivated " + when(u.deactivated_at) + ")</option>").join("") + "</select></div>" +
+			'<button class="btn primary" id="lcreate">Create listing</button></div>' +
+			'<div class="box"><h2 style="margin-top:0">Start an auction</h2><div class="grid2"><div class="field"><label>Handle</label><input id="ah" maxlength="15" placeholder="@handle"></div>' +
+			'<div class="field"><label>Starting bid ($)</label><input id="as" inputmode="decimal"></div></div>' +
+			'<div class="field"><label>Duration (hours)</label><input id="ahours" type="number" value="48" min="1" max="720"></div>' +
+			'<button class="btn primary" id="acreate">Start auction</button></div>' +
+			"<h2>Listings</h2>" + (d.listings.length ? '<table class="table"><tr><th>Handle</th><th>Price</th><th>Status</th><th>Seller</th><th>Only for</th></tr>' + d.listings.map((l) => "<tr><td>@" + esc(l.handle) + "</td><td>" + (l.price_cents != null ? usd(l.price_cents) : "—") + "</td><td>" + esc(l.status) + "</td><td>" + (l.seller ? "@" + esc(l.seller) : "—") + "</td><td>" + (l.only_for ? "@" + esc(l.only_for) : "—") + "</td></tr>").join("") + "</table>" : '<p class="dim">None.</p>') +
+			"<h2>Sales history</h2>" + (d.sales.length ? '<table class="table"><tr><th>Handle</th><th>Price</th><th>Buyer</th><th>Seller</th><th>When</th></tr>' + d.sales.map((s) => "<tr><td>@" + esc(s.handle) + "</td><td>" + usd(s.price_cents) + "</td><td>@" + esc(s.buyer) + "</td><td>" + (s.seller ? "@" + esc(s.seller) : "—") + "</td><td>" + when(s.created_at) + "</td></tr>").join("") + "</table>" : '<p class="dim">None.</p>');
+		$("#lcreate").onclick = () => act(async () => {
+			const src = $("#ls").value;
+			await api("adminCreateListing", { handle: src ? (d.deactivated.find((u) => u.id === src) || {}).screen_name : $("#lh").value, price: $("#lp").value, source_user_id: src || undefined });
+			views.admin(main);
+		}, "Listing created");
+		$("#acreate").onclick = () => act(async () => {
+			const start = dollars($("#as").value);
+			if (start === null) throw new Error("The starting bid is an amount like 25.");
+			await api("adminCreateAuction", { handle: $("#ah").value, startCents: start, hours: Number($("#ahours").value) });
+			views.admin(main);
+		}, "Auction started");
+	},
+};
+
+async function boot() {
+	const main = $("#main");
+	let me;
+	try { me = await api("me"); } catch (e) { main.innerHTML = '<p class="err">' + esc(e.message) + "</p>"; return; }
+	state.me = me.viewer;
+	state.staff = me.viewer.staff;
+	state.prices = me.prices;
+	state.balance = me.balance;
+	if (state.staff) $("#adminTab").hidden = false;
+	$("#who").innerHTML = "Signed in as <b>@" + esc(me.viewer.screen_name) + "</b><br>Balance " + usd(me.balance);
+	document.querySelectorAll("nav button[data-tab]").forEach((b) => (b.onclick = () => {
+		document.querySelectorAll("nav button[data-tab]").forEach((x) => x.classList.toggle("on", x === b));
+		clearInterval(state._tick);
+		views[b.dataset.tab](main).catch((e) => toast(e.message, true));
+	}));
+	views.browse(main).catch((e) => toast(e.message, true));
+}
+boot();
+</script>
+</body>
+</html>

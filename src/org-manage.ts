@@ -51,6 +51,9 @@ async function view(req: Request, viewer: Viewer, error = "", notice = "") {
 			.join("")}`;
 
 	if (org) {
+		const [profile] = await sql`select category, location, hours, contact_email, label from org_profiles where org_id = ${org.id}::bigint`;
+		if (profile && (profile.category || profile.location || profile.hours || profile.contact_email || profile.label))
+			body += `<h2>Profile spotlight</h2><div class="card">${profile.label ? `<span><b>${esc(profile.label)}</b></span>` : ""}${profile.category ? `<span class="meta">Category: ${esc(profile.category)}</span>` : ""}${profile.location ? `<span class="meta">Location: ${esc(profile.location)}</span>` : ""}${profile.hours ? `<span class="meta">Hours: ${esc(profile.hours)}</span>` : ""}${profile.contact_email ? `<span class="meta">Contact: ${esc(profile.contact_email)}</span>` : ""}<span class="meta">Edit it in the <a href="/business">Business console</a> (Profile tab).</span></div>`;
 		const people = await sql`select u.id::text, u.screen_name, u.name, a.manager from affiliations a join users u on u.id = a.user_id
 			where a.org_id = ${org.id}::bigint order by a.manager desc, a.created_at`;
 		const pending = await sql`select u.id::text, u.screen_name, u.name from affiliation_requests r join users u on u.id = r.user_id

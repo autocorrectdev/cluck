@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Giveaways · {{instance}}</title>
+<link rel="icon" type="image/png" href="/public/favicon.png">
+<style>
+	:root { --bg: #000; --panel: #16181c; --line: #2f3336; --text: #e7e9ea; --dim: #71767b; --blue: #1d9bf0; --red: #f4212e; --green: #00ba7c; --gold: #e2b719; }
+	* { box-sizing: border-box; }
+	body { margin: 0; background: var(--bg); color: var(--text); font: 15px system-ui, -apple-system, "Segoe UI", sans-serif; }
+	a { color: var(--blue); text-decoration: none; }
+	main { width: min(680px, 94vw); margin: 0 auto; padding: 28px 0 64px; }
+	h1 { font-size: 28px; margin: 0 0 6px; }
+	h2 { font-size: 19px; margin: 28px 0 10px; }
+	.dim { color: var(--dim); }
+	.small { font-size: 13px; }
+	.box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 12px; }
+	.btn { padding: 8px 18px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--text); font: inherit; font-weight: 700; cursor: pointer; white-space: nowrap; }
+	.btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+	.btn.danger { color: var(--red); border-color: var(--red); }
+	.btn:disabled { opacity: .5; cursor: default; }
+	input, textarea { padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; width: 100%; }
+	.field { display: grid; gap: 4px; margin-bottom: 12px; }
+	.field label { color: var(--dim); font-size: 13px; }
+	.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+	.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+	.pill { display: inline-block; padding: 1px 9px; border-radius: 999px; border: 1px solid var(--gold); color: var(--gold); font-size: 12px; font-weight: 700; }
+	.amt { font-size: 24px; font-weight: 800; }
+	#toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 18px; display: none; z-index: 9; }
+	.err { color: var(--red); }
+</style>
+</head>
+<body>
+<main id="main"><p class="dim">Loading…</p></main>
+<div id="toast"></div>
+<script>
+const csrf = (document.cookie.match(/(?:^|; )ct0=([^;]+)/) || [])[1] || "";
+const $ = (s, r) => (r || document).querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+const usd = (c) => { const n = Number(c || 0); return "$" + Math.floor(n / 100).toLocaleString("en-US") + "." + String(Math.abs(n) % 100).padStart(2, "0"); };
+const when = (d) => new Date(d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+const dollars = (v) => { const m = /^\$?(\d{1,9})(?:\.(\d{1,2}))?$/.exec(String(v).trim().replace(/,/g, "")); return m ? Number(m[1]) * 100 + Number((m[2] || "").padEnd(2, "0")) : null; };
+async function api(action, body) {
+	const r = await fetch("/giveaways/api/" + action, { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf }, body: JSON.stringify(body || {}) });
+	const out = await r.json().catch(() => ({}));
+	if (!r.ok) throw new Error(out.error || "Something went wrong.");
+	return out;
+}
+function toast(msg, bad) { const t = $("#toast"); t.textContent = msg; t.style.display = "block"; t.style.color = bad ? "var(--red)" : "var(--text)"; clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = "none"), 3200); }
+async function act(fn, ok) { try { const out = await fn(); if (ok) toast(ok); return out; } catch (e) { toast(e.message, true); throw e; } }
+
+async function render() {
+	const main = $("#main");
+	const d = await api("list");
+	const signedIn = !!d.viewer;
+	const card = (g) => {
+		const open = g.status === "open";
+		let action = "";
+		if (open && signedIn && !g.mine && !g.claimedByMe) action = '<button class="btn primary" data-claim="' + esc(g.id) + '">Claim ' + usd(g.amount) + "</button>";
+		else if (open && g.claimedByMe) action = '<span class="pill">You claimed this</span>';
+		else if (open && g.mine) action = '<span class="dim small">Your giveaway · ' + fmt(g.claimed) + " claimed</span>" + ' <button class="btn danger" data-close="' + esc(g.id) + '">Close early</button>';
+		else if (open && !signedIn) action = '<a href="/i/flow/login">Sign in to claim</a>';
+		if (!open && d.viewer && d.viewer.staff && g.mine) action = "";
+		if (!open && g.mine) action = '<span class="dim small">Your giveaway · ended</span>';
+		if (open && d.viewer && d.viewer.staff && !g.mine) action += ' <button class="btn danger" data-close="' + esc(g.id) + '">Remove</button>';
+		return '<div class="box"><div class="row" style="justify-content:space-between"><span><b>' + esc(g.title) + '</b> <span class="pill">' + (open ? "Live" : "Ended") + '</span></span><span class="amt">' + usd(g.amount) + '</span></div>' +
+			'<p class="dim small">from <a href="/' + esc(g.poster) + '">@' + esc(g.poster) + "</a> · " + when(g.createdAt) + " · " + fmt(g.remaining) + " of " + fmt(g.winners) + " slots left</p>" +
+			(g.text ? "<p>" + esc(g.text) + "</p>" : "") +
+			'<div class="row">' + action + "</div>" +
+			(!open && g.winnerList.length ? '<p class="dim small" style="margin-top:10px">Winners: ' + g.winnerList.map((w) => '<a href="/' + esc(w.screen_name) + '">@' + esc(w.screen_name) + "</a>").join(", ") + "</p>" : "") +
+			"</div>";
+	};
+	const live = d.giveaways.filter((g) => g.status === "open");
+	const ended = d.giveaways.filter((g) => g.status !== "open");
+	main.innerHTML = "<h1>Giveaways</h1>" + '<p class="dim">Catch one while slots are left and the coins are yours, instantly. One claim per account. Winners are listed here when a giveaway ends.</p>' +
+		(d.canPost ? '<div class="box"><h2 style="margin-top:0">Start a giveaway</h2>' +
+			'<div class="field"><label>Title</label><input id="gt" maxlength="120"></div>' +
+			'<div class="field"><label>Text (optional)</label><textarea id="gx" maxlength="2000" rows="2"></textarea></div>' +
+			'<div class="grid2"><div class="field"><label>Coins per winner ($)</label><input id="ga" inputmode="decimal" placeholder="5"></div>' +
+			'<div class="field"><label>Number of winners</label><input id="gw" type="number" value="10" min="1" max="1000"></div></div>' +
+			'<p class="dim small">The full budget (amount × winners) leaves your wallet now and is held until it is claimed or you close the giveaway; unspent coins come back when you close it.</p>' +
+			'<button class="btn primary" id="gcreate">Post giveaway</button></div>' : "") +
+		"<h2>Live now</h2>" + (live.length ? live.map(card).join("") : '<p class="dim">Nothing live right now. Check back — they go fast.</p>') +
+		"<h2>Ended</h2>" + (ended.length ? ended.map(card).join("") : '<p class="dim">No finished giveaways yet.</p>');
+	if ($("#gcreate")) $("#gcreate").onclick = () => act(async () => {
+		const amount = dollars($("#ga").value);
+		if (amount === null) throw new Error("The amount is like 5 or 5.50.");
+		await api("create", { title: $("#gt").value, text: $("#gx").value, amountCents: amount, winners: Number($("#gw").value) });
+		render();
+	}, "Giveaway posted");
+	main.querySelectorAll("[data-claim]").forEach((b) => (b.onclick = () => act(async () => { const out = await api("claim", { id: b.dataset.claim }); toast("You won " + usd(out.amount) + "!"); render(); })));
+	main.querySelectorAll("[data-close]").forEach((b) => (b.onclick = () => { if (confirm("Close this giveaway? Unspent coins go back to the poster.")) act(async () => { await api("close", { id: b.dataset.close }); render(); }, "Closed"); }));
+}
+render().catch((e) => { $("#main").innerHTML = '<p class="err">' + esc(e.message) + "</p>"; });
+</script>
+</body>
+</html>
