@@ -1711,3 +1711,207 @@ that spelling), and all 6 pass again with the fixes restored.
   reproduces the bug under the `User-Name` shape. First real render is
   cole's browser after the rebuild, as with every package. Nothing
   deployed, nothing pushed.
+
+---
+
+# Family Ping Pong League — build report (appended Dec 13)
+
+Branch `cluck-business-v1`, commit `880a884` on top of `7b4a0db`.
+Deliverable: `~/workspace/your_files/cluck-league/update-cluck-league.sh`
+(562,933 bytes, under the 10 MB cap) + `README.txt`. Payload = the 8
+changed files under `src/`; `scripts/test-league.ts` stays in the repo
+only, like earlier packages' tests. Nothing was pushed or deployed.
+
+Scope notes (cole, Dec 13, in order — the later ones override):
+1. The original ask: Sports tab, Betting tab, player profiles, matches,
+   live scoring, pool betting, member allowlist with affiliated
+   accounts, minimal commissioner tools.
+2. Added: tournament mode, prop bets, handicaps, doubles, wooden spoon
+   + auto awards + MVP/Trash Talk voting.
+3. Added: custom awards, prize records, member-created games and
+   member-created custom bets.
+4. **Correction (19:20) overriding #3's permissions**: ONLY the league
+   (commissioner) creates games, bet markets of any kind, custom
+   awards and prizes. Member-created games and member-created custom
+   bets were removed before any code shipped — no member-facing create
+   path exists; every create/settle/award endpoint calls
+   `needCommissioner` server-side. (Confirmed again at 19:22 for
+   prizes and awards specifically, including the tournament-creator
+   case: `created_by` fields never confer rights.)
+5. Affiliation structure: affiliated/listed accounts get access;
+   roster players additionally get the player dashboard. Spectators
+   (listed, not roster) have the same view + wagering rights.
+
+## Files changed / added
+
+| File | Change |
+|---|---|
+| `src/league-math.ts` (new) | All pure logic: game/match validation, ladder swap + replay, standings/streaks/form/nemesis/H2H, parimutuel pool payouts, seed odds, access resolution, bracket plan + seed order + next-slot, wooden spoon, prop definitions, custom-bet auto rules, handicap start scores, team keys, doubles partner records, even splits |
+| `src/league.ts` (new) | DB + API + page servers: access assembly, dashboard/match/player/betting/tournament data, match lifecycle (create/report/scorekeeper/finish/cancel/correct), pool settlement + unwind, tournament creation/advancement/auto-awards, awards, prizes, votes, `sportsApi`/`bettingApi`/`leaguePage` |
+| `src/sports.html` (new) | The Sports tab: dashboard, match page (tale of the tape, scorekeeper, markets, commissioner tools), player profile, tournament bracket, commissioner panel |
+| `src/betting.html` (new) | The Betting tab: open matches with every market, My Bets, my record, leaderboard |
+| `src/schema.sql` | League block, idempotent: `league_meta`, `league_members`, `league_players`, `league_tournaments` (+entrants jsonb), `league_matches`, `league_bets` (+custom_bet_id), `league_awards` (+def_id), `league_award_defs`, `league_custom_bets`, `league_prizes`, `league_vote_windows`, `league_votes` |
+| `src/server.ts` | Routes for /sports (+ match/player/tournament subpaths), /sports/api/*, /betting, /betting/api/*, above the catch-all |
+| `src/tidy.ts` | `/sports` + `/betting` in TOPNAV_SCRIPT's top-level list; Sports and Betting entries in the account menu |
+| `src/account-page.ts` | Framed-page top-level list gains /sports and /betting (the /jobs fix pattern) |
+| `scripts/test-league.ts` (new) | 33 unit tests over league-math |
+
+## Permission model (as corrected)
+
+- **Commissioner** = root @a (`isRootViewer`) or an account with the
+  admin role. Creates matches, tournaments, winner/prop/custom bet
+  markets, award definitions, awards, prizes; manages members, roster
+  and handicaps; cancels matches; corrects results; opens/closes
+  votes; settles or voids manual custom markets. All enforced in
+  `sportsApi`/`bettingApi` via `needCommissioner` — not UI hiding.
+- **Members** view everything league-side and place bets. Reporting a
+  result / scorekeeping is allowed for the commissioner, the match's
+  creator, or a player in the match (score entry is not game
+  creation).
+- **Non-members** (and signed-out visitors past the sign-in prompt)
+  get a denial page from `leaguePage` and an error from every API
+  action; no league data is rendered or returned to them.
+
+## Access resolution order (league-math.resolveAccess)
+
+1. Root or admin role → commissioner.
+2. Viewer's id is in `league_members` → member.
+3. The account that manages the viewer (`users.managed_by`, the
+   godmode managed-accounts link) is a member → "alt-of-member".
+4. A member's `managed_by` is the viewer → "member-is-alt".
+5. A godmode login-approver pair (settings `superadmins.approvers`,
+   resolved name→id) joins the viewer and a member in either
+   direction → "approver-link".
+Otherwise denied. All set-membership tests in SQL use `= any(sql.array(...))`
+or exists-subqueries — never a bare array parameter after IN (the v2
+FYP lesson). Roster players are members with `isPlayer` set (adding a
+player auto-adds the member row); other members are spectators.
+
+## Rules implemented, exactly
+
+- **Ladder**: derived, never stored — `replayLadder` replays every
+  finished singles result, in finish order, over the roster's joining
+  order. Swap rule: a winner ranked below the loser takes the loser's
+  spot; the loser and everyone between shift down one; a winner
+  already above doesn't move.
+- **Standings**: computed from finished matches (tournament matches
+  count — they are matches). Doubles results compute under team keys
+  in a separate table; doubles never touch the singles ladder.
+- **Pools**: parimutuel. Winners split the total pool in proportion
+  to stake, floored to cents; leftover cents go one each to the
+  largest fractional remainders (ties: larger stake, then earlier
+  bet), so a pool always pays out exactly. If nobody backed the
+  winner, every stake refunds. Losers get 0. Bet placement escrows via
+  `debitWallet` inside the match-row lock; settlement credits via
+  `creditWallet`; `league_bets` rows are the record (no
+  money_transfers rows — the pool has no single sender account, the
+  same reason auction escrows don't write them).
+- **Odds display**: from the pool split (`total / side stake`); before
+  any money is in, seeded from ladder positions (strength = field −
+  position, probabilities proportional, decimal = reciprocal) and
+  labelled "seeded odds" in the UI.
+- **Betting closes** when a match goes live (placeBet requires
+  status `scheduled`, checked again inside the transaction).
+- **Props** (data-driven in `PROPS`, each its own pool): decider
+  (all `bestOf` games played), sweep (winner drops no game), total
+  games over/under `gamesNeeded + 0.5`. A prop whose settle returns
+  null refunds its pool (none of the three can, with validated games;
+  the path exists for future props).
+- **Custom markets** (league-created): two labelled sides, own pool.
+  Two optional auto rules settle from the scores at finish
+  (`margin_game`: some game decided by N+ points; `total_points`:
+  match total over a line; side A = yes/over). Without one, the
+  commissioner settles by hand after the match or voids (refund).
+  An auto rule that can't decide (missing number) voids the market.
+- **Handicaps**: per-player roster value (0–10), snapshotted onto the
+  match at creation (singles: the player's; doubles: the sum of the
+  team's, overridable per match). Scorekeeper games start on the
+  handicap; stored game scores are the actual table scores (head
+  start included), so game validation needs no handicap knowledge.
+- **Result correction** (commissioner): all bets on the match refund —
+  settled payouts are clawed back first (wallet floor is zero, so the
+  clawback takes what's there; Equicoins are play money), stakes
+  return, bets end `refunded` and never re-settle. Tournament guard:
+  only while the tournament is still open and the next-round match
+  hasn't started; a merely-created next match is refunded, deleted,
+  and re-created from the corrected winner.
+- **Tournament**: bracket size = next power of two; standard seed
+  order (1 meets last, etc.); slots past the field are byes for the
+  top seeds. Next-round matches are created as soon as both feeders
+  resolve (two byes create a round-2 match immediately). The final
+  finishing marks the tournament finished and auto-awards Champion,
+  Finalist and Wooden Spoon.
+- **Wooden spoon**: among entrants who lost the first match they
+  played (never won one), the worst game differential across the
+  tournament; ties → worst point differential → highest seed number.
+  Nobody qualifies → no spoon awarded.
+- **Voting**: one vote per member per window, changeable while open;
+  tallies hidden until close; close awards the winner (ties → earliest
+  first vote, then side key). Awards: "MVP", "Best Trash Talk".
+- **Prizes**: attached to a tournament or a match by the league;
+  records only, except an optional Equicoin amount, which is debited
+  from the prize creator's wallet at award time and credited to the
+  winner (split evenly across a doubles team, remainder cents to the
+  first-listed members). Winner defaults to the match winner /
+  tournament champion; the league can name another side explicitly.
+- **Custom awards**: definitions (name, description, ≤8-char emoji
+  glyph — stored text, not the image-based custom-badge machinery,
+  which is admin-run and the wrong shape here) created by the league;
+  instances land in `league_awards` and render in trophy cases with
+  giver + date + note. `canGiveAward` (creator-or-commissioner) is
+  kept in league-math and unit-tested, but since definition creation
+  is itself commissioner-only after the 19:20 correction, in practice
+  only the commissioner can give one.
+- **Match conversation**: one post by the match's creator at creation
+  (inserted directly, archive-import shape, source `league`), result
+  announced as a reply when the match finishes; the match page lists
+  the post and its replies.
+
+## Judgment calls (simpler option taken, per instructions)
+
+- One league per instance; the name lives in `league_meta` (default
+  "Family Ping Pong League"), not settings.
+- Betting record lives on roster players' profiles; a non-roster
+  member's record shows in the Betting tab's "Your record" box
+  (the simpler consistent split the brief offered).
+- Scorekeeping polls (5 s refresh on live views) — the codebase's
+  only socket is the encrypted chat channel, the wrong tool here.
+- Live-bet odds don't shift mid-match because betting closes at
+  live; prop bets and live in-game odds stay January items, as do
+  the bracket generator's extras (this build's bracket IS the
+  generator from the follow-up brief — it shipped, priority #1).
+- Tournament matches can't be cancelled (bracket integrity);
+  correcting is the escape hatch.
+- `@money` placing a bet debits its wallet like anyone's (the
+  infinite-balance rule is a sendMoney/display rule; the league never
+  needs the house to bet).
+
+## Verification (what was actually run)
+
+- `bun build src/server.ts --target=bun` — passes.
+- `bun run test:unit` — **434 pass / 6 skip / 2 fail**, against the
+  pre-build baseline of 401 / 6 / 2 measured on the untouched tree:
+  +33 new league tests, zero regressions; the 2 fails are the same
+  pre-existing oauth network timeouts.
+- `scripts/test-league.ts` covers: game validation, the ladder swap
+  and replay, standings/streak/form, nemesis/H2H, pool payouts
+  (proportional split, remainder cents, one-sided refund), void
+  refunds, seed odds, access resolution (commissioner, direct,
+  alt-of-member, member-is-alt, approver both directions, denial),
+  bracket pairings and byes (fields of 8 and 5), next-slot mapping,
+  the wooden spoon rule, all three props from game scores, custom
+  auto rules (incl. the null/refund path), handicap start scores,
+  doubles team records by partner, award permission, even splits.
+- Inline-script parse checks (Bun.Transpiler) on all 8 console/league
+  pages incl. the new sports.html and betting.html — all parse.
+- Update script test-run in a throwaway worktree at `7b4a0db` (cole's
+  live base, node_modules symlinked in): exit 0, bundle + parse
+  checks passed (10 scripts), all 8 payload files byte-identical to
+  HEAD `880a884`, NEW-FILES.txt lists exactly the 4 new files, and
+  the 4 modified files were backed up. The rollback block is the
+  established per-file pattern and was not force-triggered.
+- NOT done: no live Postgres/Docker in this sandbox, so nothing was
+  runtime-tested — no page was clicked through and no SQL ran against
+  a real database. First live run is cole's NAS or the temp PC
+  instance; watch the first match report + settlement and the first
+  tournament advancement.
