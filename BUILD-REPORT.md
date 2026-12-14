@@ -2339,3 +2339,21 @@ size infinite," this is the bio he meant.
   `~/workspace/your_files/cluck-league-bio/` (payload: src/rest.ts,
   src/staff-permissions.ts, src/tidy.ts, src/shell.ts), with the
   established checks plus a parse of TIDY_SCRIPT itself.
+
+## Verification of the test-run (Dec 13, league-bio package)
+
+- Update script test-run in a throwaway worktree at `6461905` (the
+  pre-build HEAD an install applies onto, node_modules symlinked in):
+  exit 0, bundle check passed, parse check passed (11 scripts: the 10
+  console pages' inline scripts plus TIDY_SCRIPT itself, which this
+  package parses as an extra guard), all 4 payload files
+  byte-identical to HEAD `4bc14bc`, NEW-FILES.txt empty (all four
+  files exist at the base), and the 4 old files were backed up under
+  `backups/league-bio-<timestamp>/`. Package:
+  `update-cluck-league-bio.sh`, 227,335 bytes — one package in
+  `~/workspace/your_files/cluck-league-bio/`, under the 10 MB upload
+  cap. The rollback block is the established per-file pattern and was
+  not force-triggered.
+- First live check after the NAS install: sign in as @DFPP, edit the
+  profile, paste a bio over 160 characters and save; then confirm a
+  normal account's editor still stops at 160.
