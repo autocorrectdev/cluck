@@ -453,3 +453,156 @@ export const customBetAuto = (key: string | null | undefined): CustomBetAuto | u
 // commissioner. System awards have no creator and are commissioner-only.
 export const canGiveAward = (input: { commissioner: boolean; actorId: string; defCreatorId: string | null }): boolean =>
 	input.commissioner || (input.defCreatorId != null && input.defCreatorId === input.actorId);
+
+// ------------------------------------------------------------ the sport
+
+// The league's sport: a preset carries the branding and the default match
+// format; any other name is a custom sport with the generic format. The
+// label follows the setting — nothing in the UI hard-codes a sport.
+export type SportInfo = { name: string; emoji: string; bestOf: number; pointsToWin: number; custom: boolean };
+export const SPORT_PRESETS: readonly SportInfo[] = [
+	{ name: "Ping Pong", emoji: "🏓", bestOf: 5, pointsToWin: 11, custom: false },
+];
+export const DEFAULT_SPORT = "Ping Pong";
+export const sportInfo = (sport: string | null | undefined): SportInfo => {
+	const name = (sport ?? "").trim();
+	const preset = SPORT_PRESETS.find((p) => p.name.toLowerCase() === (name || DEFAULT_SPORT).toLowerCase());
+	if (preset) return preset;
+	return { name, emoji: "🏆", bestOf: 5, pointsToWin: 11, custom: true };
+};
+// the league's default title for a sport, used until the league renames it
+export const defaultLeagueName = (sportName: string) => `Family ${sportName} League`;
+
+// ---------------------------------------------------------- vote types
+
+// Vote categories are data (league_vote_defs); these two are the seeded
+// built-ins every league starts with.
+export const BUILTIN_VOTE_DEFS: readonly { key: string; title: string }[] = [
+	{ key: "mvp", title: "MVP" },
+	{ key: "trash_talk", title: "Best Trash Talk" },
+];
+// a custom vote's key, from its title: "Best Serve!" -> "best_serve"
+export const slugVoteKey = (title: string): string => {
+	const key = title.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40).replace(/_+$/g, "");
+	return key || "vote";
+};
+
+// -------------------------------------------------------- player colors
+
+// A player's accent color: scorekeeper buttons, the score bug/strip,
+// match cards, bracket entries, their side of the tale of the tape. An
+// accent only — never a background for body text.
+export const PLAYER_COLORS: readonly string[] = [
+	"#1d9bf0", "#e2b719", "#00ba7c", "#f4212e", "#a259ff", "#ff7a1a",
+	"#17c3b2", "#ff5da2", "#8bd450", "#ffd166", "#4cc9f0", "#ef476f",
+];
+export const isHexColor = (v: unknown): v is string => typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v);
+export const defaultColorFor = (index: number): string => PLAYER_COLORS[((index % PLAYER_COLORS.length) + PLAYER_COLORS.length) % PLAYER_COLORS.length]!;
+// the color a player shows: their stored pick, or their roster default
+export const playerColor = (stored: unknown, rosterIndex: number): string => (isHexColor(stored) ? stored.toLowerCase() : defaultColorFor(rosterIndex));
+
+// ------------------------------------------------------ betting markets
+
+// The key a bet belongs to, for open/close and void: the winner pool, one
+// prop, or one custom market.
+export const marketKeyOf = (bet: { prop_key?: string | null; custom_bet_id?: string | null }): string =>
+	bet.custom_bet_id != null ? `custom:${bet.custom_bet_id}` : bet.prop_key ? `prop:${bet.prop_key}` : "winner";
+// whether a market on a match takes bets right now: the match must still
+// be scheduled (betting closes at live), the league must not have closed
+// betting on the match, and the market itself must not be closed/voided
+export const bettingOpenFor = (input: { status: string; matchClosed: boolean; closures: ReadonlySet<string> }, marketKey: string): boolean =>
+	input.status === "scheduled" && !input.matchClosed && !input.closures.has(marketKey);
+
+// ------------------------------------------- per-league commissioners
+
+// The commissioner rule for ONE league (multi-league model): the root
+// superadmin and instance admins run every league; the league role runs
+// a league only where the account is on that league's operator list.
+// Anyone else the operator list names, without the role, gets nothing —
+// the list alone is not a grant.
+export const isLeagueCommissioner = (input: { isRoot: boolean; role: string | null | undefined; isOperator: boolean }): boolean =>
+	input.isRoot || input.role === "admin" || (input.role === "league" && input.isOperator);
+
+// Who may SEE a league's stats: its people (members, players, operators,
+// commissioners — resolveAccess's allowed) always; everyone else only
+// when the league is public. Private leagues are invisible to outsiders,
+// directory included.
+export const canViewLeague = (input: { isPublic: boolean; allowed: boolean }): boolean => input.isPublic || input.allowed;
+
+// ------------------------------------------------------ player stat line
+
+export type PlayerStatLine = {
+	played: number; won: number; lost: number;
+	gamesWon: number; gamesLost: number;
+	pointsFor: number; pointsAgainst: number;
+	avgPointsPerGame: number; // points scored per game played, one decimal
+	pointDiff: number;
+	streak: number; // current, + winning / - losing
+	longestWinStreak: number;
+	form: ("W" | "L")[];
+	recent: { opponentKey: string; games: GameScore[]; won: boolean }[]; // newest first, up to 10
+};
+
+// The full X-style stat line for one side key, derived from results:
+// record, games, points for/against, per-game average, differential,
+// current and longest streaks, and the game-by-game recent log.
+export function playerStats(results: ResultRow[], key: string): PlayerStatLine {
+	const s = computeStandings(results).get(key);
+	let run = 0, longest = 0;
+	const recent: PlayerStatLine["recent"] = [];
+	for (const r of results) {
+		if (r.aKey !== key && r.bKey !== key) continue;
+		run = r.winnerKey === key ? run + 1 : 0;
+		longest = Math.max(longest, run);
+	}
+	for (let i = results.length - 1; i >= 0 && recent.length < 10; i--) {
+		const r = results[i]!;
+		if (r.aKey !== key && r.bKey !== key) continue;
+		recent.push({ opponentKey: r.aKey === key ? r.bKey : r.aKey, games: r.games, won: r.winnerKey === key });
+	}
+	const gamesPlayed = (s?.gamesWon ?? 0) + (s?.gamesLost ?? 0);
+	return {
+		played: s?.played ?? 0, won: s?.won ?? 0, lost: s?.lost ?? 0,
+		gamesWon: s?.gamesWon ?? 0, gamesLost: s?.gamesLost ?? 0,
+		pointsFor: s?.pointsFor ?? 0, pointsAgainst: s?.pointsAgainst ?? 0,
+		avgPointsPerGame: gamesPlayed ? Math.round(((s?.pointsFor ?? 0) / gamesPlayed) * 10) / 10 : 0,
+		pointDiff: (s?.pointsFor ?? 0) - (s?.pointsAgainst ?? 0),
+		streak: s?.streak ?? 0, longestWinStreak: longest,
+		form: (s?.form ?? []).slice(-5),
+		recent,
+	};
+}
+
+// ------------------------------------------------- implied probabilities
+
+// Parimutuel implied probability, Kalshi-style: a side's share of the
+// pool as a whole percentage. Largest-remainder rounding, so the sides
+// always sum to exactly 100. Null when the pool is empty (no line yet).
+export function impliedPercents(amounts: number[]): number[] | null {
+	const total = amounts.reduce((s, a) => s + a, 0);
+	if (total <= 0) return null;
+	const raw = amounts.map((a) => (a / total) * 100);
+	const out = raw.map((r) => Math.floor(r));
+	let left = 100 - out.reduce((s, n) => s + n, 0);
+	const order = raw.map((r, i) => ({ i, frac: r - Math.floor(r) })).sort((x, y) => y.frac - x.frac || x.i - y.i);
+	for (const o of order) {
+		if (left <= 0) break;
+		out[o.i]!++; left--;
+	}
+	return out;
+}
+
+// The opening line before any money is in: the seed odds' strengths as a
+// percentage split (seedOdds' implied shares sum to 1 by construction).
+export function seedPercents(posA: number, posB: number, field: number): number[] {
+	const sA = Math.max(1, field - posA), sB = Math.max(1, field - posB);
+	return impliedPercents([sA, sB])!;
+}
+
+// ------------------------------------------------------ award pictures
+
+// An award definition's uploaded picture lives at this URL (league.ts
+// serves it; the route sits above the public-folder handler in server.ts,
+// the godmode-badge lesson). Instances reference the definition, so
+// replacing the picture updates every display.
+export const awardImagePath = (defId: string) => `/public/league-award/${defId}`;

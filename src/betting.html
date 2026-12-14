@@ -10,20 +10,45 @@
 	* { box-sizing: border-box; }
 	body { margin: 0; background: var(--bg); color: var(--text); font: 15px system-ui, -apple-system, "Segoe UI", sans-serif; }
 	a { color: var(--blue); text-decoration: none; }
-	main { width: min(760px, 94vw); margin: 0 auto; padding: 28px 0 64px; }
+	main { width: min(860px, 94vw); margin: 0 auto; padding: 18px 0 64px; }
 	h1 { font-size: 28px; margin: 0 0 6px; }
 	h2 { font-size: 19px; margin: 28px 0 10px; }
+	h3 { font-size: 16px; margin: 18px 0 8px; }
 	.dim { color: var(--dim); }
 	.small { font-size: 13px; }
+	.hd { display: flex; gap: 14px; align-items: center; padding: 10px 0 14px; border-bottom: 1px solid var(--line); margin-bottom: 18px; flex-wrap: wrap; }
+	.hd .home { font-weight: 800; color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 6px 16px; }
+	.hd .sp { flex: 1; }
 	.box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 12px; }
 	.btn { padding: 8px 18px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--text); font: inherit; font-weight: 700; cursor: pointer; white-space: nowrap; }
+	.btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+	.btn.danger { color: var(--red); border-color: var(--red); }
 	.btn:disabled { opacity: .5; cursor: default; }
-	input { padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; }
+	input, select { padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; width: 100%; }
+	.field { display: grid; gap: 4px; margin-bottom: 12px; }
+	.field label { color: var(--dim); font-size: 13px; }
+	.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 	.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 	table { width: 100%; border-collapse: collapse; }
 	th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
 	th { color: var(--dim); font-size: 13px; font-weight: 600; }
 	.pill { display: inline-block; padding: 1px 9px; border-radius: 999px; border: 1px solid var(--gold); color: var(--gold); font-size: 12px; font-weight: 700; }
+	.pill.live { border-color: var(--red); color: var(--red); }
+	.pill.priv { border-color: var(--dim); color: var(--dim); }
+	.tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0 18px; }
+	.tabs .btn.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+	.strip { display: flex; gap: 10px; overflow-x: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); margin-bottom: 14px; }
+	.strip .cell { min-width: 210px; border-left: 4px solid var(--dim); padding-left: 10px; }
+	.strip .cell.live { border-left-color: var(--red); }
+	.av { width: 22px; height: 22px; border-radius: 50%; vertical-align: -6px; margin-right: 2px; object-fit: cover; background: var(--line); }
+	.mkt { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+	.mkt .q { font-weight: 700; font-size: 16px; }
+	.mkt .head { font-size: 30px; font-weight: 800; }
+	.mkt .srow { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+	.mkt .srow .lab { flex: 1; }
+	.mkt .bar { height: 6px; border-radius: 3px; background: var(--line); flex: 2; overflow: hidden; }
+	.mkt .bar i { display: block; height: 100%; background: var(--blue); }
+	.mkt .pct { font-weight: 800; min-width: 44px; text-align: right; }
 	#toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 18px; display: none; z-index: 9; }
 	.err { color: var(--red); }
 </style>
@@ -37,7 +62,6 @@ const $ = (s, r) => (r || document).querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const usd = (c) => { const n = Number(c || 0); return (n < 0 ? "-$" : "$") + Math.floor(Math.abs(n) / 100).toLocaleString("en-US") + "." + String(Math.abs(n) % 100).padStart(2, "0"); };
 const when = (d) => d ? new Date(d).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "TBD";
-const odds = (o) => o == null ? "—" : Number(o).toFixed(2);
 async function api(action, body) {
 	const r = await fetch("/betting/api/" + action, { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf }, body: JSON.stringify(body || {}) });
 	const out = await r.json().catch(() => ({}));
@@ -45,38 +69,88 @@ async function api(action, body) {
 	return out;
 }
 function toast(msg, bad) { const t = $("#toast"); t.textContent = msg; t.style.display = "block"; t.style.color = bad ? "var(--red)" : "var(--text)"; clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = "none"), 3200); }
-
-function market(title, pool, sides, kind, extra, matchId) {
-	return '<div style="margin-top:10px"><b>' + title + '</b> <span class="dim small">pool ' + usd(pool.total) + "</span>" +
-		sides.map((s) => '<div class="row" style="margin-top:6px"><span style="flex:1">' + esc(s.label) + ' <span class="dim">@' + odds((pool.per.find((p) => p.side === s.side) || {}).odds) + '</span></span>' +
-			'<input style="width:90px" type="number" min="1" placeholder="$" id="in-' + matchId + "-" + kind + "-" + extra + "-" + String(s.side).replace(/[^A-Za-z0-9]/g, "") + '">' +
-			'<button class="btn" data-bet="' + matchId + "|" + kind + "|" + extra + "|" + esc(s.side) + '">Bet</button></div>').join("") + "</div>";
+async function act(fn, ok) { try { const out = await fn(); if (ok) toast(ok); return out; } catch (e) { toast(e.message, true); throw e; } }
+const headerBar = () => '<div class="hd"><a class="home" href="/home">← Home</a><a href="/sports">Sports</a><a href="/betting" style="font-weight:800;color:var(--text)">Betting</a><span class="sp"></span><span class="dim small">{{instance}}</span></div>';
+const avs = (players) => players.map((p) => (p.avatar_url ? '<img class="av" src="' + esc(p.avatar_url) + '" alt="">' : "")).join("");
+function stripHtml(strip) {
+	if (!strip || (!strip.live.length && !strip.upcoming.length && !strip.biggestPool)) return "";
+	let h = '<div class="strip">';
+	for (const m of strip.live) h += '<div class="cell live"><span class="pill live">LIVE</span> <a href="/sports/match/' + m.id + '"><b>' + esc(m.a.label) + " " + m.live.a + " — " + m.live.b + " " + esc(m.b.label) + "</b></a></div>";
+	for (const m of strip.upcoming) h += '<div class="cell"><span class="dim small">' + when(m.scheduledAt) + '</span> <a href="/sports/match/' + m.id + '">' + esc(m.a.label) + " vs " + esc(m.b.label) + "</a></div>";
+	if (strip.biggestPool) h += '<div class="cell"><span class="dim small">Biggest pool</span> <a href="/sports/match/' + strip.biggestPool.matchId + '">' + esc(strip.biggestPool.aLabel) + " vs " + esc(strip.biggestPool.bLabel) + "</a> <b>" + usd(strip.biggestPool.total) + "</b></div>";
+	return h + "</div>";
+}
+// Kalshi-style market card — aggregate only: question, leading implied
+// percentage, both sides as percentages, pool as volume, state chip.
+function marketCard(o) {
+	const per = o.pool.per;
+	const lead = per.reduce((best, p) => (p.pct != null && (best == null || p.pct > best.pct) ? p : best), null);
+	const slug = (s) => String(s).replace(/[^A-Za-z0-9]/g, "");
+	let h = '<div class="mkt"><div class="row"><span class="q" style="flex:1">' + esc(o.title) + "</span>" +
+		(o.state ? '<span class="pill">' + esc(o.state) + "</span>" : "") +
+		(o.open ? "" : ' <span class="pill priv">betting closed</span>') + "</div>" +
+		'<div class="row"><span class="head">' + (lead && lead.pct != null ? lead.pct + "%" : "—") + '</span><span class="dim">' + (lead ? esc(o.sideLabel(lead.side)) : "") + (o.pool.seeded ? " · opening line" : "") + '</span><span style="flex:1"></span><span class="dim small">' + usd(o.pool.total) + " vol.</span></div>";
+	for (const p of per) {
+		const inputId = "in-" + o.matchId + "-" + o.kind + "-" + slug(o.extra) + "-" + slug(p.side);
+		h += '<div class="srow"><span class="lab">' + esc(o.sideLabel(p.side)) + '</span><span class="bar"><i style="width:' + (p.pct ?? 0) + '%"></i></span><span class="pct">' + (p.pct != null ? p.pct + "%" : "—") + "</span>" +
+			(o.open && o.canBet ? '<input style="width:84px" type="number" min="1" placeholder="$" id="' + inputId + '"><button class="btn" data-bet="' + o.matchId + "|" + o.kind + "|" + o.extra + "|" + esc(p.side) + "|" + inputId + '">Bet</button>' : "") + "</div>";
+	}
+	if (o.open && !o.canBet && o.joinNote) h += '<p class="dim small" style="margin-bottom:0">' + esc(o.joinNote) + "</p>";
+	return h + "</div>";
+}
+function poolsCards(m, pools, canBet, joinNote) {
+	let h = marketCard({ title: "Will " + m.a.label + " beat " + m.b.label + "?", pool: pools.winner, open: pools.winner.open, state: "", canBet, joinNote, matchId: m.id, kind: "winner", extra: "w", sideLabel: (s) => (s === m.a.key ? m.a.label : m.b.label) });
+	for (const p of pools.props) h += marketCard({ title: "Prop: " + p.label, pool: p.pool, open: p.open, state: "", canBet, joinNote, matchId: m.id, kind: "prop", extra: p.key, sideLabel: (s) => s });
+	for (const c of pools.customs) h += marketCard({ title: c.question, pool: c.pool, open: c.open, state: c.status !== "open" ? c.status : "", canBet, joinNote, matchId: m.id, kind: "custom", extra: c.id, sideLabel: (s) => (s === "a" ? c.labelA : c.labelB) });
+	return h;
 }
 
+let S = null; // { lid, data, controls }
+
 async function render() {
-	const d = await api("data");
+	const { leagues } = await api("leagues");
 	const main = $("#main");
-	let h = "<h1>🎲 Betting — " + esc(d.name) + '</h1><p class="dim">Pool betting with Equicoins: winners split the whole pot. Betting closes when a match goes live. <a href="/sports">League →</a> · Balance: ' + usd(d.balance) + "</p>";
-	h += '<div class="box"><b>Your record:</b> wagered ' + usd(d.myStats.wagered) + " · net " + usd(d.myStats.net) + " · biggest win " + usd(d.myStats.biggestWin) + " · worst loss " + usd(d.myStats.worstLoss) + "</div>";
-	if (!d.matches.length) h += '<p class="dim">No matches open for betting right now.</p>';
-	for (const { match: m, pools } of d.matches) {
-		h += '<div class="box"><a href="/sports/match/' + m.id + '"><b>' + esc(m.a.label) + " vs " + esc(m.b.label) + "</b></a>" +
-			(m.a.handicap || m.b.handicap ? ' <span class="pill">handicap in effect</span>' : "") +
-			' <span class="dim small">' + when(m.scheduledAt) + " · best of " + m.bestOf + "</span>";
-		h += market("Match winner" + (pools.winner.seeded ? " (seeded odds)" : ""), pools.winner, [{ side: m.a.key, label: m.a.label }, { side: m.b.key, label: m.b.label }], "winner", "w", m.id);
-		for (const p of pools.props) h += market("Prop: " + p.label, p.pool, p.options.map((o) => ({ side: o, label: o })), "prop", p.key, m.id);
-		for (const c of pools.customs) h += market("🏷 " + c.question + ' <span class="dim small">league market</span>', c.pool, [{ side: "a", label: c.labelA }, { side: "b", label: c.labelB }], "custom", c.id, m.id);
-		h += "</div>";
+	if (!leagues.length) {
+		main.innerHTML = headerBar() + "<h1>🎲 Betting</h1>" + '<p class="dim">No leagues are open to you yet. Public leagues show up here; private ones only for their members.</p>';
+		return;
 	}
-	h += "<h2>My bets</h2>" + (d.myBets.length ? "<table><tr><th>Match</th><th>Market</th><th>Bet</th><th>Status</th><th>Payout</th></tr>" +
-		d.myBets.map((b) => "<tr><td>" + b.matchId.slice(-6) + "</td><td>" + (b.propKey ? "prop: " + esc(b.propKey) : b.customBetId ? "league market" : "winner") + "</td><td>" + usd(b.amount) + " on " + esc(b.side) + "</td><td>" + b.status + "</td><td>" + (b.payout ? usd(b.payout) : "—") + "</td></tr>").join("") + "</table>" : '<p class="dim">No bets yet.</p>');
-	h += "<h2>Leaderboard</h2>" + (d.leaderboard.length ? "<table><tr><th>Bettor</th><th>Wagered</th><th>Net</th><th>Biggest win</th></tr>" +
-		d.leaderboard.map((r) => "<tr><td>@" + esc(r.screen_name) + "</td><td>" + usd(r.wagered) + "</td><td>" + usd(r.net) + "</td><td>" + usd(r.biggestWin) + "</td></tr>").join("") + "</table>" : '<p class="dim">No settled bets yet.</p>');
+	const wanted = new URLSearchParams(location.search).get("league");
+	const pick = leagues.find((l) => l.id === wanted) || leagues.find((l) => l.canBet) || leagues[0];
+	const d = await api("data", { leagueId: pick.id });
+	S = { lid: pick.id, data: d, controls: null, leagues };
+	const tabs = [["markets", "Open markets"], ["mybets", "My Bets"], ["leaderboard", "Leaderboard"]];
+	if (d.access.commissioner) tabs.push(["controls", "League controls"]);
+	let h = headerBar() +
+		"<h1>🎲 Betting — " + esc(d.league.sport.emoji) + " " + esc(d.name) + "</h1>" +
+		'<p class="dim">Pool betting with Equicoins: winners split the whole pot. Percentages are the pools\' implied line. Betting closes when a match goes live. <a href="/sports/league/' + pick.id + '">League →</a> · Balance: ' + usd(d.balance) + "</p>" +
+		'<div class="field" style="max-width:320px"><label>League</label><select id="lg-pick">' + leagues.map((l) => '<option value="' + l.id + '"' + (l.id === pick.id ? " selected" : "") + ">" + esc(l.sport.emoji) + " " + esc(l.name) + (l.isPublic ? "" : " (private)") + "</option>").join("") + "</select></div>" +
+		stripHtml(d.strip) +
+		'<div class="tabs">' + tabs.map(([k, label]) => '<button class="btn" data-tab="' + k + '">' + label + "</button>").join("") + "</div>" +
+		'<div id="tabbody"></div>';
 	main.innerHTML = h;
-	document.querySelectorAll("[data-bet]").forEach((b) => b.onclick = async () => {
-		const [matchId, kind, extra, side] = b.dataset.bet.split("|");
-		const input = $("#in-" + matchId + "-" + kind + "-" + extra + "-" + side.replace(/[^A-Za-z0-9]/g, ""));
-		const cents = Math.round(Number(input.value) * 100);
+	$("#lg-pick").onchange = (e) => location.assign("/betting?league=" + e.target.value + location.hash);
+	document.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { location.hash = b.dataset.tab; });
+	window.addEventListener("hashchange", showTab);
+	showTab();
+}
+function showTab() {
+	if (!S) return;
+	const d = S.data;
+	const tabs = [["markets"], ["mybets"], ["leaderboard"], ...(d.access.commissioner ? [["controls"]] : [])];
+	let tab = (location.hash || "#markets").slice(1);
+	if (!tabs.some(([k]) => k === tab)) tab = "markets";
+	document.querySelectorAll("[data-tab]").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+	const body = $("#tabbody");
+	if (tab === "markets") { body.innerHTML = tabMarkets(d); bindBets(body); }
+	else if (tab === "mybets") body.innerHTML = tabMyBets(d);
+	else if (tab === "leaderboard") body.innerHTML = tabLeaderboard(d);
+	else if (tab === "controls") { body.innerHTML = '<p class="dim">Loading controls…</p>'; loadControls(); }
+}
+function bindBets(root) {
+	root.querySelectorAll("[data-bet]").forEach((b) => b.onclick = async () => {
+		const [matchId, kind, extra, side, inputId] = b.dataset.bet.split("|");
+		const input = document.getElementById(inputId);
+		const cents = Math.round(Number(input && input.value) * 100);
 		if (!cents) return toast("Enter an amount first.", true);
 		const body = { matchId, amountCents: cents };
 		if (kind === "winner") body.side = side;
@@ -85,7 +159,103 @@ async function render() {
 		try { await api("placeBet", body); toast("Bet placed."); render(); } catch (e) { toast(e.message, true); }
 	});
 }
-render().catch((e) => { $("#main").innerHTML = '<p class="err">' + esc(e.message) + "</p>"; });
+function tabMarkets(d) {
+	const canBet = d.access.canBet;
+	const joinNote = d.access.member ? "" : "Betting on this league is members-only — markets are public to view.";
+	let h = '<div class="box"><b>Your record:</b> wagered ' + usd(d.myStats.wagered) + " · net " + usd(d.myStats.net) + " · biggest win " + usd(d.myStats.biggestWin) + " · worst loss " + usd(d.myStats.worstLoss) + "</div>";
+	if (!d.matches.length) h += '<p class="dim">No matches open for betting right now.</p>';
+	for (const { match: m, pools } of d.matches) {
+		h += '<div class="box"><a href="/sports/match/' + m.id + '"><b>' + avs(m.a.players) + esc(m.a.label) + " vs " + avs(m.b.players) + esc(m.b.label) + "</b></a>" +
+			(m.a.handicap || m.b.handicap ? ' <span class="pill">handicap in effect</span>' : "") +
+			' <span class="dim small">' + when(m.scheduledAt) + " · best of " + m.bestOf + "</span>" +
+			poolsCards(m, pools, canBet, joinNote) + "</div>";
+	}
+	if (d.biggestBets && d.biggestBets.length) h += "<h2>Biggest bets</h2><table><tr><th>Bettor</th><th>Market</th><th>On</th><th>Amount</th><th>Status</th></tr>" +
+		d.biggestBets.map((b) => "<tr><td>@" + esc(b.bettor) + "</td><td>" + esc(b.market) + ' <span class="dim small">' + esc(b.matchLabel) + '</span></td><td>' + esc(b.sideLabel) + "</td><td>" + usd(b.amount) + "</td><td>" + esc(b.status) + "</td></tr>").join("") + "</table>";
+	return h;
+}
+function tabMyBets(d) {
+	return "<h2>My bets</h2>" + (d.myBets.length ? "<table><tr><th>Match</th><th>Market</th><th>Bet</th><th>Status</th><th>Payout</th></tr>" +
+		d.myBets.map((b) => "<tr><td>" + b.matchId.slice(-6) + "</td><td>" + (b.propKey ? "prop: " + esc(b.propKey) : b.customBetId ? "league market" : "winner") + "</td><td>" + usd(b.amount) + " on " + esc(b.side) + "</td><td>" + b.status + "</td><td>" + (b.payout ? usd(b.payout) : "—") + "</td></tr>").join("") + "</table>" : '<p class="dim">No bets yet.</p>');
+}
+function tabLeaderboard(d) {
+	if (!d.access.member) return '<p class="dim">The bettor leaderboard is for league members — the public view is the markets themselves, in aggregate.</p>';
+	return "<h2>Leaderboard</h2>" + (d.leaderboard.length ? "<table><tr><th>Bettor</th><th>Wagered</th><th>Net</th><th>Biggest win</th></tr>" +
+		d.leaderboard.map((r) => "<tr><td>@" + esc(r.screen_name) + "</td><td>" + usd(r.wagered) + "</td><td>" + usd(r.net) + "</td><td>" + usd(r.biggestWin) + "</td></tr>").join("") + "</table>" : '<p class="dim">No settled bets yet.</p>');
+}
+
+// ------------------------------------------------------- league controls
+
+async function loadControls() {
+	try {
+		S.controls = await api("controls", { leagueId: S.lid });
+		$("#tabbody").innerHTML = tabControls(S.controls);
+		bindControls();
+	} catch (e) { $("#tabbody").innerHTML = '<p class="err">' + esc(e.message) + "</p>"; }
+}
+function marketRow(name, pool, open, key, matchId, extra) {
+	return '<div class="row" style="margin-top:8px"><span style="flex:1"><b>' + esc(name) + '</b> <span class="dim small">pool ' + usd(pool.total) + (open ? "" : " · closed") + "</span></span>" +
+		(open
+			? '<button class="btn" data-mclose="' + matchId + "|" + key + '">Close betting</button><button class="btn danger" data-mvoid="' + matchId + "|" + key + '">Void (refund)</button>'
+			: '<button class="btn" data-mopen="' + matchId + "|" + key + '">Reopen</button>') + (extra || "") + "</div>";
+}
+function tabControls(c) {
+	let h = '<div class="box"><b>Open money right now:</b> ' + usd(c.openWagered) + ' across all markets. Winner pools and props exist on every scheduled match automatically — markets attach to matches, tournament or not.</div>';
+	h += '<div class="box"><h3 style="margin-top:0">New market on a match</h3>' +
+		'<div class="field"><label>Match</label><select id="cm-match">' + c.matches.filter((x) => x.match.status === "scheduled" || x.match.status === "live").map((x) => '<option value="' + x.match.id + '">' + esc(x.match.a.label) + " vs " + esc(x.match.b.label) + " (" + x.match.status + ")</option>").join("") + "</select></div>" +
+		'<div class="field"><label>Question</label><input id="cm-q" placeholder="Dad loses a game by 8+?"></div>' +
+		'<div class="grid2"><div class="field"><label>Side A label</label><input id="cm-a" placeholder="Yes"></div><div class="field"><label>Side B label</label><input id="cm-b" placeholder="No"></div></div>' +
+		'<div class="grid2"><div class="field"><label>Auto-settle from scores</label><select id="cm-auto"><option value="">Settle by hand</option><option value="margin_game">A game decided by N+ points (A = yes)</option><option value="total_points">Total points over a line (A = over)</option></select></div><div class="field"><label>N / line</label><input id="cm-num" type="number" step="0.5"></div></div>' +
+		'<button class="btn primary" id="cm-create">Create market</button></div>';
+	for (const x of c.matches) {
+		const m = x.match;
+		h += '<div class="box"><a href="/sports/match/' + m.id + '"><b>' + esc(m.a.label) + " vs " + esc(m.b.label) + '</b></a> <span class="pill">' + esc(m.status) + "</span>" +
+			(x.bettingClosed ? ' <span class="pill priv">all betting closed</span>' : "") +
+			'<div class="row" style="margin-top:8px"><span style="flex:1"><b>Whole match</b></span>' +
+			(x.bettingClosed ? '<button class="btn" data-mopen="' + m.id + '|">Reopen all betting</button>' : '<button class="btn" data-mclose="' + m.id + '|">Close all betting</button>') + "</div>";
+		h += marketRow("Match winner", x.pools.winner, x.pools.winner.open, "winner", m.id, "");
+		for (const p of x.pools.props) h += marketRow("Prop: " + p.label, p.pool, p.open, "prop:" + p.key, m.id, "");
+		for (const cu of x.pools.customs) {
+			const settle = (m.status === "finished" && cu.status === "open" && !cu.autoKey)
+				? '<button class="btn" data-csettle="' + cu.id + ':a">Settle: A won</button><button class="btn" data-csettle="' + cu.id + ':b">Settle: B won</button>' : "";
+			h += marketRow("🏷 " + cu.question + " (" + cu.status + ")", cu.pool, cu.open, "custom:" + cu.id, m.id, settle);
+		}
+		if (x.bets.length) h += "<table style=\"margin-top:10px\"><tr><th>Bettor</th><th>Market</th><th>On</th><th>Amount</th><th>Status</th><th>Payout</th></tr>" +
+			x.bets.map((b) => "<tr><td>@" + esc(b.bettor) + "</td><td>" + esc(b.marketKey) + "</td><td>" + esc(b.side) + "</td><td>" + usd(b.amount) + "</td><td>" + esc(b.status) + "</td><td>" + (b.payout ? usd(b.payout) : "—") + "</td></tr>").join("") + "</table>";
+		h += "</div>";
+	}
+	return h;
+}
+function bindControls() {
+	const rerun = () => loadControls();
+	document.querySelectorAll("[data-mclose]").forEach((b) => b.onclick = async () => {
+		const [matchId, key] = b.dataset.mclose.split("|");
+		await act(() => api("marketClose", { matchId, marketKey: key || undefined }), "Closed."); rerun();
+	});
+	document.querySelectorAll("[data-mopen]").forEach((b) => b.onclick = async () => {
+		const [matchId, key] = b.dataset.mopen.split("|");
+		await act(() => api("marketOpen", { matchId, marketKey: key || undefined }), "Reopened."); rerun();
+	});
+	document.querySelectorAll("[data-mvoid]").forEach((b) => b.onclick = async () => {
+		const [matchId, key] = b.dataset.mvoid.split("|");
+		await act(() => api("marketVoid", { matchId, marketKey: key }), "Voided — stakes refunded."); rerun();
+	});
+	document.querySelectorAll("[data-csettle]").forEach((b) => b.onclick = async () => {
+		const [cid, option] = b.dataset.csettle.split(":");
+		await act(() => api("customBetSettle", { id: cid, option }), "Settled."); rerun();
+	});
+	const cc = $("#cm-create");
+	if (cc) cc.onclick = async () => {
+		const autoKey = $("#cm-auto").value;
+		const body = { matchId: $("#cm-match").value, question: $("#cm-q").value, labelA: $("#cm-a").value, labelB: $("#cm-b").value, autoKey: autoKey || undefined };
+		const num = Number($("#cm-num").value);
+		if (autoKey === "margin_game") body.margin = num;
+		if (autoKey === "total_points") body.line = num;
+		await act(() => api("customBetCreate", body), "Market created.");
+		rerun();
+	};
+}
+render().catch((e) => { $("#main").innerHTML = headerBar() + '<p class="err">' + esc(e.message) + "</p>"; });
 </script>
 </body>
 </html>

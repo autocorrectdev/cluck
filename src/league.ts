@@ -1,16 +1,31 @@
-// The league: a private, single league per instance,
-// living on /sports (the Sports tab) and /betting (the Betting tab).
+// Leagues: the instance hosts many of them, living on /sports (the
+// Sports tab, a public directory plus each league's pages) and /betting
+// (the Betting tab). The first league is the league.
 //
-// Permission model (cole's correction, Dec 13): the LEAGUE — the
-// commissioner: root @a, an instance admin, or an account with the
-// league role (a role with no powers anywhere else) — creates everything: games,
-// bet markets (winner pools, props, custom markets), awards and prizes.
-// Members only view and wager. Access itself comes from the member
-// allowlist plus affiliation (league-math.resolveAccess): an affiliated
-// account of a member gets in too. Roster players are members with a
-// player dashboard; listed non-roster accounts are spectators with the
-// same view + wagering rights. Non-members see a plain denial, and every
-// API action re-checks access, so no league data leaks off the pages.
+// Permission model (cole, Dec 13, as amended the same evening):
+// - VIEWING: a league is PUBLIC by default — any signed-in account can
+//   browse its games, tournaments, standings and player stats, and its
+//   betting markets in aggregate (pools, implied probabilities, volume;
+//   never who bet what). An operator can flip the league PRIVATE: then
+//   only its people see it exists at all, and every read answers with a
+//   data-free denial.
+// - PARTICIPATION (playing, voting, wagering) is per league: the member
+//   allowlist plus affiliation (league-math.resolveAccess) — an
+//   affiliated account of a member gets in too. Roster players are
+//   members with a player dashboard; listed non-roster accounts are
+//   spectators with the same view + wagering rights. A public league
+//   may also open OUTSIDER BETTING (a per-league toggle, default off):
+//   then any signed-in account may wager on it. Private leagues never
+//   take outsider bets.
+// - CREATION AND MANAGEMENT are the league's operators only — the
+//   commissioner rule (league-math.isLeagueCommissioner): root @a and
+//   instance admins run every league; an account with the league staff
+//   role (a role with no powers anywhere else) runs the leagues where
+//   it is on the operator list. Only the league creates games, bet
+//   markets (winner pools, props, custom markets), awards and prizes.
+//   Creating a NEW league is root/admin work.
+// Every API action re-checks access for the league it touches, so no
+// league data leaks off the pages.
 //
 // Standings and the ladder are derived from finished matches on every
 // read (league-math), never stored — a corrected result recomputes
@@ -22,9 +37,9 @@ import type { Viewer } from "./auth";
 import { sql } from "./db";
 import { newId } from "./ids";
 import {
-	bracketPlan, canGiveAward, commissionerRole, computeStandings, customBetAuto, doublesPartners,
-	gameWinner, headToHead, matchWinnerSide, nemesisOf, nextSlot, poolOdds, poolPayouts, PROPS, propDef, refundOutcomes,
-	replayLadder, resolveAccess, seedOdds, splitEvenly, startScore, teamKey, validateGames, woodenSpoon,
+	awardImagePath, bettingOpenFor, bracketPlan, BUILTIN_VOTE_DEFS, canGiveAward, canViewLeague, commissionerRole, computeStandings, customBetAuto, defaultLeagueName, doublesPartners,
+	gameWinner, headToHead, impliedPercents, isHexColor, isLeagueCommissioner, marketKeyOf, matchWinnerSide, nemesisOf, nextSlot, playerColor, playerStats, poolOdds, poolPayouts, PROPS, propDef, refundOutcomes,
+	replayLadder, resolveAccess, seedOdds, seedPercents, slugVoteKey, sportInfo, splitEvenly, startScore, teamKey, teamMembers, validateGames, woodenSpoon, type SportInfo,
 	type Access, type GameScore, type ResultRow, type Side,
 } from "./league-math";
 import { accountFor, balanceOf, creditWallet, debitWallet, MoneyError } from "./money";
@@ -37,11 +52,36 @@ const idOk = (v: unknown): v is string => typeof v === "string" && /^\d{1,19}$/.
 
 // ------------------------------------------------------------- access
 
-export type LeagueAccess = Access & { member: boolean; isPlayer: boolean };
+export type LeagueAccess = Access & {
+	member: boolean; isPlayer: boolean; isOperator: boolean;
+	canView: boolean; leagueId: string; isPublic: boolean; outsiderBetting: boolean;
+};
 
-export async function leagueAccess(viewer: Viewer | null): Promise<LeagueAccess> {
-	if (!viewer) return { allowed: false, commissioner: false, via: null, member: false, isPlayer: false };
-	const members = (await sql`select user_id::text as id from league_members`) as { id: string }[];
+export const DEFAULT_LEAGUE_ID = "1";
+
+export async function leagueRow(leagueId: string) {
+	if (!idOk(leagueId)) throw new LeagueError("No such league.");
+	const [l] = await sql`select * from leagues where id = ${leagueId}::bigint`;
+	if (!l) throw new LeagueError("No such league.");
+	return l;
+}
+
+// The league's public face: name, sport (branding + default format) and
+// its toggles, from the leagues row.
+export async function leagueMeta(leagueId: string): Promise<{ id: string; name: string; bio: string; sport: SportInfo; isPublic: boolean; outsiderBetting: boolean; showBiggestBets: boolean }> {
+	const l = await leagueRow(leagueId);
+	return {
+		id: String(l.id), name: l.name, bio: l.bio ?? "", sport: sportInfo(l.sport),
+		isPublic: !!l.public, outsiderBetting: !!l.outsider_betting, showBiggestBets: !!l.show_biggest_bets,
+	};
+}
+
+export async function leagueAccess(viewer: Viewer | null, leagueId: string = DEFAULT_LEAGUE_ID): Promise<LeagueAccess> {
+	const base: LeagueAccess = { allowed: false, commissioner: false, via: null, member: false, isPlayer: false, isOperator: false, canView: false, leagueId, isPublic: false, outsiderBetting: false };
+	if (!viewer) return base;
+	const [league] = await sql`select public, outsider_betting from leagues where id = ${leagueId}::bigint`;
+	if (!league) return base;
+	const members = (await sql`select user_id::text as id from league_members where league_id = ${leagueId}::bigint`) as { id: string }[];
 	const memberIds = new Set(members.map((m) => m.id));
 	const managedBy = new Map<string, string>();
 	{
@@ -68,47 +108,67 @@ export async function leagueAccess(viewer: Viewer | null): Promise<LeagueAccess>
 			if (ua && ub && !ua.instance && !ub.instance) approverPairs.push([ua.id, ub.id]);
 		}
 	}
+	const operators = (await sql`select user_id::text as id from league_operators where league_id = ${leagueId}::bigint`) as { id: string }[];
+	const isOperator = operators.some((o) => o.id === viewer.id);
+	const isRoot = isRootViewer(viewer);
 	const access = resolveAccess({
-		isRoot: isRootViewer(viewer),
-		isAdmin: commissionerRole(viewer.role),
+		isRoot,
+		// the per-league commissioner rule: admins always; the league
+		// role only where this account operates this league
+		isAdmin: isLeagueCommissioner({ isRoot: false, role: viewer.role, isOperator }),
 		viewerId: viewer.id,
 		memberIds,
 		managedBy,
 		approverPairs,
 	});
-	const [player] = access.allowed ? await sql`select user_id from league_players where user_id = ${viewer.id}::bigint` : [undefined];
-	return { ...access, member: access.allowed, isPlayer: !!player };
+	const [player] = access.allowed ? await sql`select user_id from league_players where league_id = ${leagueId}::bigint and user_id = ${viewer.id}::bigint` : [undefined];
+	return {
+		...access, member: access.allowed, isPlayer: !!player, isOperator,
+		canView: canViewLeague({ isPublic: !!league.public, allowed: access.allowed }),
+		leagueId, isPublic: !!league.public, outsiderBetting: !!league.outsider_betting,
+	};
 }
 
-const needMember = async (viewer: Viewer | null): Promise<LeagueAccess> => {
-	const a = await leagueAccess(viewer);
+// Viewing a league's stats: its people always, anyone when it's public.
+// The denial is data-free — a private league doesn't confirm it exists.
+const needViewer = async (viewer: Viewer | null, leagueId: string): Promise<LeagueAccess> => {
+	const a = await leagueAccess(viewer, leagueId);
+	if (!viewer || !a.canView) throw new LeagueError("This league is private — your account isn't on its list.");
+	return a;
+};
+const needMember = async (viewer: Viewer | null, leagueId: string): Promise<LeagueAccess> => {
+	const a = await leagueAccess(viewer, leagueId);
 	if (!viewer || !a.allowed) throw new LeagueError("This league is private — your account isn't on its list.");
 	return a;
 };
-const needCommissioner = async (viewer: Viewer | null): Promise<LeagueAccess> => {
-	const a = await needMember(viewer);
+const needCommissioner = async (viewer: Viewer | null, leagueId: string): Promise<LeagueAccess> => {
+	const a = await needMember(viewer, leagueId);
 	if (!a.commissioner) throw new LeagueError("Only the league can do that.");
 	return a;
+};
+// Creating a league is instance-level: root @a or an instance admin.
+const needLeagueCreator = (viewer: Viewer | null) => {
+	if (!viewer || !(isRootViewer(viewer) || viewer.role === "admin")) throw new LeagueError("Only an instance admin can create a league.");
 };
 
 // -------------------------------------------------------------- users
 
-type UserInfo = { id: string; screen_name: string; name: string };
+type UserInfo = { id: string; screen_name: string; name: string; avatar_url: string };
 export async function usersByIds(ids: string[]): Promise<Map<string, UserInfo>> {
 	const out = new Map<string, UserInfo>();
 	const unique = [...new Set(ids)];
 	if (unique.length) {
-		const rows = (await sql`select id::text as id, screen_name, name from users where id = any(${sql.array(unique, "INT8")})`) as UserInfo[];
+		const rows = (await sql`select id::text as id, screen_name, name, coalesce(avatar_url, '') as avatar_url from users where id = any(${sql.array(unique, "INT8")})`) as UserInfo[];
 		for (const r of rows) out.set(r.id, r);
 	}
 	return out;
 }
-const info = (users: Map<string, UserInfo>, id: string): UserInfo => users.get(id) ?? { id, screen_name: "gone", name: "Gone" };
+const info = (users: Map<string, UserInfo>, id: string): UserInfo => users.get(id) ?? { id, screen_name: "gone", name: "Gone", avatar_url: "" };
 
 async function localAccount(handle: unknown): Promise<UserInfo> {
 	const u = await accountFor(String(handle ?? ""));
 	if (!u || u.instance) throw new LeagueError(`There's no account here called ${String(handle ?? "")}.`);
-	return { id: u.id, screen_name: u.screen_name, name: u.name };
+	return { id: u.id, screen_name: u.screen_name, name: u.name, avatar_url: "" };
 }
 
 // ------------------------------------------------------------- shapes
@@ -118,18 +178,27 @@ export const sideKeyOf = (m: any, side: Side): string =>
 export const sidePlayersOf = (m: any, side: Side): string[] =>
 	m.kind === "doubles" ? ((side === "a" ? m.team_a : m.team_b) as string[]) : [String(side === "a" ? m.player_a : m.player_b)];
 
-export async function leagueName(): Promise<string> {
-	const [row] = await sql`select name from league_meta where id = 1`;
-	return row?.name ?? "League 1";
+// A display label for a side key (a player id, or a team key "id+id"),
+// from the league's roster and user rows.
+export function labelForKey(key: string, users: Map<string, UserInfo>, roster: Map<string, any>): string {
+	return teamMembers(key).map((id) => {
+		const r = roster.get(id), u = info(users, id);
+		const nick = r?.nickname ?? "";
+		return nick ? `${nick} (@${u.screen_name})` : `@${u.screen_name}`;
+	}).join(" & ");
 }
 
-export async function rosterRows() {
-	return (await sql`select p.user_id::text as id, p.nickname, p.style, p.handicap, p.created_at, u.screen_name, u.name
-		from league_players p join users u on u.id = p.user_id order by p.created_at, p.user_id`) as any[];
+export async function rosterRows(leagueId: string) {
+	const rows = (await sql`select p.user_id::text as id, p.nickname, p.style, p.handicap, p.color, p.created_at, u.screen_name, u.name, coalesce(u.avatar_url, '') as avatar_url
+		from league_players p join users u on u.id = p.user_id where p.league_id = ${leagueId}::bigint order by p.created_at, p.user_id`) as any[];
+	// each row's resolved accent color: their pick, or the roster default
+	// for their spot in the joining order
+	rows.forEach((r, i) => { r._idx = i; r.color = playerColor(r.color, i); });
+	return rows;
 }
 
-export async function finishedResults(kind?: "singles" | "doubles"): Promise<ResultRow[]> {
-	const rows = (await sql`select * from league_matches where status = 'finished' ${kind ? sql`and kind = ${kind}` : sql``}
+export async function finishedResults(leagueId: string, kind?: "singles" | "doubles"): Promise<ResultRow[]> {
+	const rows = (await sql`select * from league_matches where league_id = ${leagueId}::bigint and status = 'finished' ${kind ? sql`and kind = ${kind}` : sql``}
 		order by finished_at, id`) as any[];
 	return rows.map((m) => ({
 		aKey: sideKeyOf(m, "a"),
@@ -142,7 +211,7 @@ export async function finishedResults(kind?: "singles" | "doubles"): Promise<Res
 export function shapeSide(m: any, side: Side, users: Map<string, UserInfo>, roster: Map<string, any>) {
 	const players = sidePlayersOf(m, side).map((id) => {
 		const u = info(users, id), r = roster.get(id);
-		return { id, screen_name: u.screen_name, name: u.name, nickname: r?.nickname ?? "", handicap: Number(r?.handicap ?? 0) };
+		return { id, screen_name: u.screen_name, name: u.name, avatar_url: u.avatar_url ?? "", nickname: r?.nickname ?? "", handicap: Number(r?.handicap ?? 0), color: playerColor(r?.color, r?._idx ?? 0) };
 	});
 	const label = players.map((p) => (p.nickname ? `${p.nickname} (@${p.screen_name})` : `@${p.screen_name}`)).join(" & ");
 	return { key: sideKeyOf(m, side), players, label, handicap: Number(side === "a" ? m.handicap_a : m.handicap_b) };
@@ -151,7 +220,7 @@ export function shapeSide(m: any, side: Side, users: Map<string, UserInfo>, rost
 export async function shapeMatch(m: any, users: Map<string, UserInfo>, roster: Map<string, any>) {
 	const a = shapeSide(m, "a", users, roster), b = shapeSide(m, "b", users, roster);
 	return {
-		id: String(m.id), kind: m.kind, status: m.status,
+		id: String(m.id), leagueId: String(m.league_id ?? DEFAULT_LEAGUE_ID), kind: m.kind, status: m.status, bettingClosed: !!m.betting_closed,
 		a, b,
 		scheduledAt: m.scheduled_at, bestOf: Number(m.best_of), pointsToWin: Number(m.points_to_win),
 		games: m.games ?? [], live: m.status === "live" ? { a: Number(m.live_a), b: Number(m.live_b) } : null,
@@ -172,6 +241,9 @@ async function collectUsers(matches: any[]): Promise<Map<string, UserInfo>> {
 const rosterMap = (rows: any[]) => new Map(rows.map((r) => [r.id, r]));
 
 // Pool summary for one market (winner, one prop, or one custom bet).
+// Aggregate only — totals, odds and the implied probability per side
+// (Kalshi-style: a side's share of the pool as a whole percentage, the
+// sides summing to exactly 100). No bettor identities ever ride along.
 export function poolSummary(bets: any[], sides: string[]) {
 	const totals = new Map<string, number>(sides.map((s) => [s, 0]));
 	let total = 0;
@@ -180,7 +252,8 @@ export function poolSummary(bets: any[], sides: string[]) {
 		totals.set(b.side, (totals.get(b.side) ?? 0) + Number(b.amount_cents));
 		total += Number(b.amount_cents);
 	}
-	return { total, seeded: false, per: [...totals.entries()].map(([side, cents]) => ({ side, cents, odds: poolOdds(total, cents) })) };
+	const pcts = impliedPercents(sides.map((s) => totals.get(s) ?? 0));
+	return { total, seeded: false, per: [...totals.entries()].map(([side, cents], i) => ({ side, cents, odds: poolOdds(total, cents), pct: pcts ? pcts[i]! : null })) };
 }
 
 // ----------------------------------------------------------- money in
@@ -272,11 +345,12 @@ async function postAs(tx: Tx, authorId: string, text: string, replyTo?: { id: st
 	return id;
 }
 
-const matchTitle = (aLabel: string, bLabel: string, bestOf: number) => `🏓 ${aLabel} vs ${bLabel} — best of ${bestOf}`;
+const matchTitle = (emoji: string, aLabel: string, bLabel: string, bestOf: number) => `${emoji} ${aLabel} vs ${bLabel} — best of ${bestOf}`;
 
 // ----------------------------------------------------------- matches
 
 export type MatchSpec = {
+	leagueId: string;
 	kind: "singles" | "doubles";
 	aIds: string[];
 	bIds: string[];
@@ -295,13 +369,13 @@ export type MatchSpec = {
 export async function createMatchTx(tx: Tx, creator: Viewer, spec: MatchSpec): Promise<any> {
 	const bestOf = [1, 3, 5, 7, 9].includes(Number(spec.bestOf)) ? Number(spec.bestOf) : 5;
 	const pointsToWin = [11, 15, 21].includes(Number(spec.pointsToWin)) ? Number(spec.pointsToWin) : 11;
-	const roster = rosterMap(await rosterRows());
+	const roster = rosterMap(await rosterRows(spec.leagueId));
 	const users = await usersByIds([...spec.aIds, ...spec.bIds]);
 	const id = newId();
 	const start = startScore(spec.handicapA ?? defaultHandicap(spec.aIds, roster), spec.handicapB ?? defaultHandicap(spec.bIds, roster));
-	const [m] = await tx`insert into league_matches (id, kind, player_a, player_b, team_a, team_b, handicap_a, handicap_b,
+	const [m] = await tx`insert into league_matches (id, league_id, kind, player_a, player_b, team_a, team_b, handicap_a, handicap_b,
 			scheduled_at, best_of, points_to_win, live_a, live_b, tournament_id, t_round, t_slot, seed_a, seed_b, created_by)
-		values (${id}::bigint, ${spec.kind},
+		values (${id}::bigint, ${spec.leagueId}::bigint, ${spec.kind},
 			${spec.kind === "singles" ? spec.aIds[0]! : null}::bigint, ${spec.kind === "singles" ? spec.bIds[0]! : null}::bigint,
 			${spec.kind === "doubles" ? JSON.stringify(spec.aIds) : null}::text::jsonb, ${spec.kind === "doubles" ? JSON.stringify(spec.bIds) : null}::text::jsonb,
 			${spec.handicapA ?? defaultHandicap(spec.aIds, roster)}, ${spec.handicapB ?? defaultHandicap(spec.bIds, roster)},
@@ -310,8 +384,9 @@ export async function createMatchTx(tx: Tx, creator: Viewer, spec: MatchSpec): P
 			${creator.id}::bigint)
 		returning *`;
 	const shaped = await shapeMatch(m, users, roster);
+	const [lg] = await tx`select sport from leagues where id = ${spec.leagueId}::bigint`;
 	const when = spec.scheduledAt ? ` · ${new Date(spec.scheduledAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "";
-	const postId = await postAs(tx, creator.id, `${matchTitle(shaped.a.label, shaped.b.label, bestOf)}${when}\n\nFollow it live and place your bets: /sports/match/${id}`);
+	const postId = await postAs(tx, creator.id, `${matchTitle(sportInfo(lg?.sport).emoji, shaped.a.label, shaped.b.label, bestOf)}${when}\n\nFollow it live and place your bets: /sports/match/${id}`);
 	await tx`update league_matches set post_id = ${postId}::bigint where id = ${id}::bigint`;
 	return { ...m, post_id: postId };
 }
@@ -343,7 +418,7 @@ export async function finishMatchTx(tx: Tx, m: any, games: GameScore[], actor: V
 	await settlePoolsTx(tx, done, games);
 	if (m.post_id) {
 		const users = await collectUsers([done]);
-		const roster = rosterMap(await rosterRows());
+		const roster = rosterMap(await rosterRows(String(m.league_id ?? DEFAULT_LEAGUE_ID)));
 		const shaped = await shapeMatch(done, users, roster);
 		const winnerLabel = side === "a" ? shaped.a.label : shaped.b.label;
 		const score = games.map(([a, b]) => `${a}–${b}`).join(", ");
@@ -357,9 +432,10 @@ export async function finishMatchTx(tx: Tx, m: any, games: GameScore[], actor: V
 
 type Entrant = { key: string; players: string[]; seed: number };
 
-export async function createTournament(creator: Viewer, input: { name?: unknown; kind?: unknown; entrants?: unknown; bestOf?: unknown; pointsToWin?: unknown }) {
+export async function createTournament(creator: Viewer, leagueId: string, input: { name?: unknown; description?: unknown; kind?: unknown; entrants?: unknown; bestOf?: unknown; pointsToWin?: unknown }) {
 	const name = String(input.name ?? "").trim().slice(0, 120);
 	if (!name) throw new LeagueError("Give the tournament a name.");
+	const description = String(input.description ?? "").slice(0, 2000);
 	const kind = input.kind === "doubles" ? "doubles" : "singles";
 	const raw = Array.isArray(input.entrants) ? input.entrants : [];
 	if (raw.length < 2 || raw.length > 64) throw new LeagueError("A tournament needs 2 to 64 entrants.");
@@ -374,13 +450,13 @@ export async function createTournament(creator: Viewer, input: { name?: unknown;
 	if (new Set(entrants.map((e) => e.key)).size !== entrants.length) throw new LeagueError("An entrant is in there twice.");
 	const id = newId();
 	await sql.begin(async (tx) => {
-		await tx`insert into league_tournaments (id, name, entrants, created_by) values (${id}::bigint, ${name}, ${JSON.stringify(entrants)}::text::jsonb, ${creator.id}::bigint)`;
+		await tx`insert into league_tournaments (id, league_id, name, description, entrants, created_by) values (${id}::bigint, ${leagueId}::bigint, ${name}, ${description}, ${JSON.stringify(entrants)}::text::jsonb, ${creator.id}::bigint)`;
 		const plan = bracketPlan(entrants.map((e) => e.key));
 		const byKey = new Map(entrants.map((e) => [e.key, e]));
 		for (const slot of plan.firstRound) {
 			if (slot.bye || !slot.aKey || !slot.bKey) continue;
 			await createMatchTx(tx, creator, {
-				kind, aIds: byKey.get(slot.aKey)!.players, bIds: byKey.get(slot.bKey)!.players,
+				leagueId, kind, aIds: byKey.get(slot.aKey)!.players, bIds: byKey.get(slot.bKey)!.players,
 				bestOf: Number(input.bestOf) || 5, pointsToWin: Number(input.pointsToWin) || 11,
 				tournamentId: id, round: 1, slot: slot.slot, seedA: slot.aSeed, seedB: slot.bSeed,
 			});
@@ -424,6 +500,7 @@ async function maybeCreateNextTx(tx: Tx, tournamentId: string, round: number, fe
 	if (!a || !b) return;
 	const kind = a.players.length === 2 ? "doubles" : "singles";
 	await createMatchTx(tx, actor, {
+		leagueId: String(t.league_id ?? DEFAULT_LEAGUE_ID),
 		kind, aIds: a.players, bIds: b.players, bestOf, pointsToWin,
 		tournamentId, round: next.round, slot: next.slot, seedA: a.seed, seedB: b.seed,
 	});
@@ -443,7 +520,7 @@ async function advanceTournamentTx(tx: Tx, m: any, actor: Viewer) {
 			.map((r) => ({ aKey: sideKeyOf(r, "a"), bKey: sideKeyOf(r, "b"), games: (r.games ?? []) as GameScore[], winnerKey: sideKeyOf(r, r.winner_side as Side), round: Number(r.t_round ?? 1) }));
 		const spoon = woodenSpoon(entrants, results);
 		for (const [side, label] of [[champion, "Tournament Champion"], [finalist, "Tournament Finalist"], ...(spoon ? [[spoon, "Wooden Spoon"] as [string, string]] : [])]) {
-			await giveAwardTx(tx, actor, { sideKey: side, label, tournamentId: String(t.id), note: String(t.name) });
+			await giveAwardTx(tx, actor, { leagueId: String(t.league_id ?? DEFAULT_LEAGUE_ID), sideKey: side, label, tournamentId: String(t.id), note: String(t.name) });
 		}
 		return;
 	}
@@ -452,10 +529,10 @@ async function advanceTournamentTx(tx: Tx, m: any, actor: Viewer) {
 
 // An award instance into a trophy case: singles winners get a user row,
 // teams a team_key row.
-export async function giveAwardTx(tx: Tx, actor: Viewer, input: { sideKey: string; label: string; note?: string; defId?: string | null; tournamentId?: string | null }) {
+export async function giveAwardTx(tx: Tx, actor: Viewer, input: { leagueId?: string | null; sideKey: string; label: string; note?: string; defId?: string | null; tournamentId?: string | null }) {
 	const isTeam = input.sideKey.includes("+");
-	await tx`insert into league_awards (id, user_id, team_key, def_id, label, note, tournament_id, awarded_by)
-		values (${newId()}::bigint, ${isTeam ? null : input.sideKey}::bigint, ${isTeam ? input.sideKey : null},
+	await tx`insert into league_awards (id, league_id, user_id, team_key, def_id, label, note, tournament_id, awarded_by)
+		values (${newId()}::bigint, ${input.leagueId ?? null}::bigint, ${isTeam ? null : input.sideKey}::bigint, ${isTeam ? input.sideKey : null},
 			${input.defId ?? null}::bigint, ${input.label}, ${input.note ?? ""}, ${input.tournamentId ?? null}::bigint, ${actor.id}::bigint)`;
 }
 
@@ -463,19 +540,25 @@ export async function giveAwardTx(tx: Tx, actor: Viewer, input: { sideKey: strin
 
 async function poolsForMatch(m: any, ladderPos: Map<string, number>, fieldSize: number) {
 	const bets = (await sql`select * from league_bets where match_id = ${m.id}::bigint`) as any[];
+	const closures = new Set(((await sql`select market_key from league_market_closures where match_id = ${m.id}::bigint`) as any[]).map((r) => r.market_key as string));
+	const openFor = (key: string) => bettingOpenFor({ status: m.status, matchClosed: !!m.betting_closed, closures }, key);
 	const aKey = sideKeyOf(m, "a"), bKey = sideKeyOf(m, "b");
 	const winnerBets = bets.filter((b) => !b.prop_key && !b.custom_bet_id);
-	const winner = poolSummary(winnerBets, [aKey, bKey]);
-	// before any money is in, displayed odds are seeded from the ladder
+	const winner = { ...poolSummary(winnerBets, [aKey, bKey]), open: openFor("winner") };
+	// before any money is in, displayed odds are seeded from the ladder,
+	// and the implied line is the seeds' strength split (the opening line)
 	if (winner.total === 0 && m.status === "scheduled") {
-		const seed = seedOdds(ladderPos.get(aKey) ?? fieldSize - 1, ladderPos.get(bKey) ?? fieldSize - 1, Math.max(2, fieldSize));
-		winner.per = [{ side: aKey, cents: 0, odds: seed.a }, { side: bKey, cents: 0, odds: seed.b }];
+		const posA = ladderPos.get(aKey) ?? fieldSize - 1, posB = ladderPos.get(bKey) ?? fieldSize - 1;
+		const seed = seedOdds(posA, posB, Math.max(2, fieldSize));
+		const pct = seedPercents(posA, posB, Math.max(2, fieldSize));
+		winner.per = [{ side: aKey, cents: 0, odds: seed.a, pct: pct[0]! }, { side: bKey, cents: 0, odds: seed.b, pct: pct[1]! }];
 		winner.seeded = true;
 	}
 	const props = PROPS.map((def) => ({
 		key: def.key, label: def.label(Number(m.best_of)), options: def.options,
 		line: def.line ? def.line(Number(m.best_of)) : null,
 		pool: poolSummary(bets.filter((b) => b.prop_key === def.key), def.options),
+		open: openFor(`prop:${def.key}`),
 	}));
 	const customs = (await sql`select c.*, u.screen_name as creator from league_custom_bets c join users u on u.id = c.creator_id
 		where c.match_id = ${m.id}::bigint order by c.id`) as any[];
@@ -485,28 +568,80 @@ async function poolsForMatch(m: any, ladderPos: Map<string, number>, fieldSize: 
 		customs: customs.map((c) => ({
 			id: String(c.id), question: c.question, labelA: c.label_a, labelB: c.label_b, creator: c.creator,
 			status: c.status, winnerOption: c.winner_option, autoKey: c.auto_key,
+			open: c.status === "open" && openFor(`custom:${c.id}`),
 			pool: poolSummary(bets.filter((b) => String(b.custom_bet_id) === String(c.id)), ["a", "b"]),
 		})),
 	};
 }
 
-async function ladderPositions(): Promise<{ order: string[]; pos: Map<string, number> }> {
-	const roster = await rosterRows();
-	const results = await finishedResults("singles");
+async function ladderPositions(leagueId: string): Promise<{ order: string[]; pos: Map<string, number> }> {
+	const roster = await rosterRows(leagueId);
+	const results = await finishedResults(leagueId, "singles");
 	const order = replayLadder(roster.map((r) => r.id), results.filter((r) => roster.some((p) => p.id === r.winnerKey)).map((r) => ({ winnerKey: r.winnerKey, loserKey: r.winnerKey === r.aKey ? r.bKey : r.aKey })));
 	return { order, pos: new Map(order.map((id, i) => [id, i])) };
 }
 
-export async function dashboardData(viewer: Viewer) {
-	const access = await leagueAccess(viewer);
-	const roster = await rosterRows();
+// The score/bet strip for the top of a league's pages: live games with
+// the current score, what's on next, and the biggest open pool.
+export async function stripData(leagueId: string, rosterById: Map<string, any>) {
+	const live = (await sql`select * from league_matches where league_id = ${leagueId}::bigint and status = 'live' order by id limit 5`) as any[];
+	const upcoming = (await sql`select * from league_matches where league_id = ${leagueId}::bigint and status = 'scheduled' order by scheduled_at nulls last, id limit 3`) as any[];
+	const [big] = (await sql`select b.match_id::text as match_id, sum(b.amount_cents)::bigint as total from league_bets b
+		join league_matches m on m.id = b.match_id
+		where m.league_id = ${leagueId}::bigint and m.status = 'scheduled' and b.status = 'open'
+		group by b.match_id order by total desc limit 1`) as any[];
+	let biggestPool: any = null;
+	if (big) {
+		const [m] = await sql`select * from league_matches where id = ${big.match_id}::bigint`;
+		if (m) {
+			const u = await collectUsers([m]);
+			const shaped = await shapeMatch(m, u, rosterById);
+			biggestPool = { matchId: String(m.id), total: Number(big.total), aLabel: shaped.a.label, bLabel: shaped.b.label };
+		}
+	}
+	const users = await collectUsers([...live, ...upcoming]);
+	return {
+		live: await Promise.all(live.map((m) => shapeMatch(m, users, rosterById))),
+		upcoming: await Promise.all(upcoming.map((m) => shapeMatch(m, users, rosterById))),
+		biggestPool,
+	};
+}
+
+// The biggest-bets list — bettor identities and stakes, so it only
+// exists when the league's show_biggest_bets toggle is on (the caller
+// checks); members always see their own bets elsewhere regardless.
+export async function biggestBetsFor(leagueId: string, rosterById: Map<string, any>) {
+	const rows = (await sql`select b.id::text as id, b.side, b.prop_key, b.custom_bet_id::text as custom_bet_id, b.amount_cents, b.status, b.match_id::text as match_id,
+			u.screen_name as bettor, c.question as custom_question
+		from league_bets b join league_matches m on m.id = b.match_id join users u on u.id = b.bettor_id
+		left join league_custom_bets c on c.id = b.custom_bet_id
+		where m.league_id = ${leagueId}::bigint order by b.amount_cents desc limit 10`) as any[];
+	const matches = rows.length ? (await sql`select * from league_matches where id = any(${sql.array([...new Set(rows.map((r) => r.match_id))], "INT8")})`) as any[] : [];
+	const users = await collectUsers(matches);
+	const byId = new Map(matches.map((m) => [String(m.id), m]));
+	return rows.map((r) => {
+		const m = byId.get(r.match_id);
+		return {
+			id: r.id, bettor: r.bettor, amount: Number(r.amount_cents), status: r.status, matchId: r.match_id,
+			sideLabel: m && !r.prop_key && !r.custom_bet_id ? labelForKey(r.side, users, rosterById) : r.side,
+			market: r.custom_bet_id ? (r.custom_question ?? "League market") : r.prop_key ? `Prop: ${r.prop_key}` : "Match winner",
+			matchLabel: m ? `${labelForKey(sideKeyOf(m, "a"), users, rosterById)} vs ${labelForKey(sideKeyOf(m, "b"), users, rosterById)}` : "",
+		};
+	});
+}
+
+export async function dashboardData(viewer: Viewer, leagueId: string) {
+	const access = await leagueAccess(viewer, leagueId);
+	if (!access.canView) throw new LeagueError("This league is private — your account isn't on its list.");
+	const meta = await leagueMeta(leagueId);
+	const roster = await rosterRows(leagueId);
 	const rosterById = rosterMap(roster);
-	const singles = await finishedResults("singles");
-	const doubles = await finishedResults("doubles");
+	const singles = await finishedResults(leagueId, "singles");
+	const doubles = await finishedResults(leagueId, "doubles");
 	const standings = computeStandings(singles);
 	const teamStandings = computeStandings(doubles);
-	const { order: ladder, pos } = await ladderPositions();
-	const allMatches = (await sql`select * from league_matches order by id desc limit 200`) as any[];
+	const { order: ladder, pos } = await ladderPositions(leagueId);
+	const allMatches = (await sql`select * from league_matches where league_id = ${leagueId}::bigint order by id desc limit 200`) as any[];
 	const users = await collectUsers(allMatches);
 	const shape = async (m: any) => shapeMatch(m, users, rosterById);
 	const sortStanding = (a: any, b: any) => b.won - a.won || (b.won / Math.max(1, b.played)) - (a.won / Math.max(1, a.played)) || (b.gamesWon - b.gamesLost) - (a.gamesWon - a.gamesLost);
@@ -515,36 +650,51 @@ export async function dashboardData(viewer: Viewer) {
 		const u = rosterById.get(key);
 		return {
 			key, screen_name: u?.screen_name ?? info(users, key).screen_name, name: u?.name ?? "", nickname: u?.nickname ?? "",
+			avatar_url: u?.avatar_url ?? info(users, key).avatar_url, color: u?.color ?? playerColor(null, 0),
 			played: s?.played ?? 0, won: s?.won ?? 0, lost: s?.lost ?? 0,
 			gamesWon: s?.gamesWon ?? 0, gamesLost: s?.gamesLost ?? 0,
+			pointsFor: s?.pointsFor ?? 0, pointsAgainst: s?.pointsAgainst ?? 0,
 			winPct: s && s.played ? Math.round((s.won / s.played) * 100) : 0,
 			streak: s?.streak ?? 0, form: (s?.form ?? []).slice(-5),
 			ladderPos: pos.has(key) ? pos.get(key)! + 1 : null,
 		};
 	};
-	const tournaments = (await sql`select * from league_tournaments order by id desc limit 20`) as any[];
+	const tournaments = (await sql`select * from league_tournaments where league_id = ${leagueId}::bigint order by id desc limit 20`) as any[];
 	const prizes = (await sql`select p.*, u.screen_name as winner_name from league_prizes p
-		left join users u on u.id = p.winner_user_id order by p.id desc limit 30`) as any[];
-	const windows = (await sql`select * from league_vote_windows order by id desc limit 10`) as any[];
-	const myVotes = windows.length ? (await sql`select window_id::text as w, choice_side from league_votes where voter_id = ${viewer.id}::bigint
+		left join users u on u.id = p.winner_user_id where p.league_id = ${leagueId}::bigint order by p.id desc limit 30`) as any[];
+	const windows = (await sql`select w.*, d.title as def_title from league_vote_windows w
+		left join league_vote_defs d on d.id = w.def_id where w.league_id = ${leagueId}::bigint order by w.id desc limit 10`) as any[];
+	const voteDefs = (await sql`select * from league_vote_defs where league_id = ${leagueId}::bigint order by builtin desc, id`) as any[];
+	const myVotes = windows.length && access.member ? (await sql`select window_id::text as w, choice_side from league_votes where voter_id = ${viewer.id}::bigint
 		and window_id = any(${sql.array(windows.map((w) => String(w.id)), "INT8")})`) as any[] : [];
+	let memberList: any[] = [], operatorList: any[] = [];
+	if (access.commissioner) {
+		memberList = ((await sql`select u.screen_name, u.name from league_members lm join users u on u.id = lm.user_id where lm.league_id = ${leagueId}::bigint order by u.screen_name`) as any[])
+			.map((r) => ({ screen_name: r.screen_name, name: r.name }));
+		operatorList = ((await sql`select u.screen_name, u.name from league_operators lo join users u on u.id = lo.user_id where lo.league_id = ${leagueId}::bigint order by u.screen_name`) as any[])
+			.map((r) => ({ screen_name: r.screen_name, name: r.name }));
+	}
 	return {
-		name: await leagueName(),
-		access: { commissioner: access.commissioner, via: access.via, isPlayer: access.isPlayer },
+		league: meta,
+		name: meta.name,
+		sport: meta.sport,
+		access: { commissioner: access.commissioner, member: access.member, via: access.via, isPlayer: access.isPlayer, isOperator: access.isOperator, canView: access.canView, canBet: access.member || (meta.isPublic && meta.outsiderBetting) },
 		viewer: { id: viewer.id, screen_name: viewer.screen_name },
-		balance: await balanceOf(viewer.id),
+		balance: access.member ? await balanceOf(viewer.id) : null,
+		strip: await stripData(leagueId, rosterById),
 		live: await Promise.all(allMatches.filter((m) => m.status === "live").map(shape)),
 		upcoming: await Promise.all(allMatches.filter((m) => m.status === "scheduled").sort((x, y) => String(x.scheduled_at ?? "9999").localeCompare(String(y.scheduled_at ?? "9999"))).slice(0, 20).map(shape)),
 		recent: await Promise.all(allMatches.filter((m) => m.status === "finished").slice(0, 10).map(shape)),
 		standings: roster.map((r) => standingRow(r.id)).sort(sortStanding),
 		ladder: ladder.map((id) => standingRow(id)),
 		teams: [...teamStandings.values()].map((s) => ({
-			key: s.key, players: s.key.split("+").map((id) => ({ id, screen_name: rosterById.get(id)?.screen_name ?? info(users, id).screen_name, nickname: rosterById.get(id)?.nickname ?? "" })),
+			key: s.key, players: s.key.split("+").map((id) => ({ id, screen_name: rosterById.get(id)?.screen_name ?? info(users, id).screen_name, nickname: rosterById.get(id)?.nickname ?? "", avatar_url: rosterById.get(id)?.avatar_url ?? "", color: rosterById.get(id)?.color ?? playerColor(null, 0) })),
 			played: s.played, won: s.won, lost: s.lost, gamesWon: s.gamesWon, gamesLost: s.gamesLost, streak: s.streak, form: s.form.slice(-5),
 		})).sort(sortStanding),
-		players: roster.map((r) => ({ ...standingRow(r.id), style: r.style, handicap: Number(r.handicap), joinedAt: r.created_at })),
-		tournaments: tournaments.map((t) => ({ id: String(t.id), name: t.name, status: t.status, champion: t.champion_side, entrants: t.entrants ?? [], createdAt: t.created_at })),
+		players: roster.map((r) => ({ ...standingRow(r.id), style: r.style, handicap: Number(r.handicap), color: r.color, joinedAt: r.created_at })),
+		tournaments: tournaments.map((t) => ({ id: String(t.id), name: t.name, description: t.description ?? "", status: t.status, champion: t.champion_side, entrants: t.entrants ?? [], createdAt: t.created_at })),
 		prizes: prizes.map((p) => ({ id: String(p.id), name: p.name, description: p.description, amount: p.amount_cents == null ? null : Number(p.amount_cents), winnerSide: p.winner_side, winnerName: p.winner_name, tournamentId: p.tournament_id ? String(p.tournament_id) : null, matchId: p.match_id ? String(p.match_id) : null, awardedAt: p.awarded_at, createdAt: p.created_at })),
+		voteDefs: voteDefs.map((d) => ({ id: String(d.id), key: d.key, title: d.title, builtin: !!d.builtin })),
 		votes: await Promise.all(windows.map(async (w) => {
 			const mine = myVotes.find((v) => v.w === String(w.id));
 			const [{ n }] = await sql`select count(*)::int as n from league_votes where window_id = ${w.id}::bigint`;
@@ -553,20 +703,26 @@ export async function dashboardData(viewer: Viewer) {
 				const rows = (await sql`select choice_side, count(*)::int as n from league_votes where window_id = ${w.id}::bigint group by choice_side order by n desc`) as any[];
 				results = rows.map((r) => ({ side: r.choice_side, votes: r.n, screen_name: rosterById.get(r.choice_side)?.screen_name ?? r.choice_side }));
 			}
-			return { id: String(w.id), award: w.award, status: w.status, tournamentId: w.tournament_id ? String(w.tournament_id) : null, totalVotes: n, myChoice: mine?.choice_side ?? null, results };
+			return { id: String(w.id), award: w.award, title: w.def_title ?? w.award, defId: w.def_id ? String(w.def_id) : null, status: w.status, tournamentId: w.tournament_id ? String(w.tournament_id) : null, totalVotes: n, myChoice: mine?.choice_side ?? null, results };
 		})),
+		members: memberList,
+		operators: operatorList,
+		biggestBets: meta.showBiggestBets ? await biggestBetsFor(leagueId, rosterById) : null,
 	};
 }
 
 export async function matchData(viewer: Viewer, matchId: string) {
 	const m = await getMatch(matchId);
-	const roster = await rosterRows();
+	const leagueId = String(m.league_id ?? DEFAULT_LEAGUE_ID);
+	const access = await leagueAccess(viewer, leagueId);
+	if (!access.canView) throw new LeagueError("This league is private — your account isn't on its list.");
+	const roster = await rosterRows(leagueId);
 	const rosterById = rosterMap(roster);
 	const users = await collectUsers([m]);
 	const shaped = await shapeMatch(m, users, rosterById);
-	const { pos } = await ladderPositions();
+	const { pos } = await ladderPositions(leagueId);
 	const pools = await poolsForMatch(m, pos, roster.length);
-	const results = await finishedResults(m.kind);
+	const results = await finishedResults(leagueId, m.kind);
 	const h2h = headToHead(results, shaped.a.key, shaped.b.key);
 	const sideDetail = (key: string) => {
 		const all = computeStandings(results);
@@ -588,7 +744,8 @@ export async function matchData(viewer: Viewer, matchId: string) {
 	}
 	return {
 		match: shaped, pools,
-		access: await leagueAccess(viewer),
+		league: await leagueMeta(leagueId),
+		access,
 		aDetail: sideDetail(shaped.a.key), bDetail: sideDetail(shaped.b.key),
 		h2h: { aWins: h2h.k1Wins, bWins: h2h.k2Wins, meetings: h2h.meetings.length, last: h2h.meetings.length ? h2h.meetings[h2h.meetings.length - 1] : null },
 		myBets: myBets.map((b) => ({ id: String(b.id), side: b.side, propKey: b.prop_key, customBetId: b.custom_bet_id ? String(b.custom_bet_id) : null, amount: Number(b.amount_cents), status: b.status, payout: Number(b.payout_cents) })),
@@ -599,58 +756,101 @@ export async function matchData(viewer: Viewer, matchId: string) {
 }
 
 async function canScore(viewer: Viewer, m: any): Promise<boolean> {
-	const a = await leagueAccess(viewer);
+	const a = await leagueAccess(viewer, String(m.league_id ?? DEFAULT_LEAGUE_ID));
 	if (a.commissioner) return true;
 	if (String(m.created_by) === viewer.id) return true;
 	return sidePlayersOf(m, "a").includes(viewer.id) || sidePlayersOf(m, "b").includes(viewer.id);
 }
 
-export async function playerData(viewer: Viewer, handle: string) {
+export async function playerData(viewer: Viewer, leagueId: string, handle: string) {
+	const access = await leagueAccess(viewer, leagueId);
+	if (!access.canView) throw new LeagueError("This league is private — your account isn't on its list.");
 	const target = await localAccount(handle);
-	const roster = await rosterRows();
+	const roster = await rosterRows(leagueId);
 	const rosterById = rosterMap(roster);
 	const r = rosterById.get(target.id);
-	if (!r) throw new LeagueError(`@${target.screen_name} isn't a league player.`);
-	const singles = await finishedResults("singles");
-	const doubles = await finishedResults("doubles");
-	const standings = computeStandings(singles);
-	const s = standings.get(target.id);
-	const { pos } = await ladderPositions();
+	if (!r) throw new LeagueError(`@${target.screen_name} isn't a player in this league.`);
+	const singles = await finishedResults(leagueId, "singles");
+	const doubles = await finishedResults(leagueId, "doubles");
+	const stats = playerStats(singles, target.id);
+	const { pos } = await ladderPositions(leagueId);
 	const nem = nemesisOf(singles, target.id);
-	const users = await usersByIds([target.id, ...(nem ? [nem.key] : [])]);
-	const awards = (await sql`select a.*, d.glyph, d.name as def_name, u.screen_name as giver from league_awards a
+	const users = await usersByIds([target.id, ...(nem ? [nem.key] : []), ...stats.recent.map((x) => x.opponentKey)]);
+	// the doubles line: this player's team standings summed across partners
+	const teamStandings = computeStandings(doubles);
+	const dAgg = { played: 0, won: 0, lost: 0, gamesWon: 0, gamesLost: 0, pointsFor: 0, pointsAgainst: 0 };
+	for (const [key, s] of teamStandings) {
+		if (!teamMembers(key).includes(target.id)) continue;
+		dAgg.played += s.played; dAgg.won += s.won; dAgg.lost += s.lost;
+		dAgg.gamesWon += s.gamesWon; dAgg.gamesLost += s.gamesLost;
+		dAgg.pointsFor += s.pointsFor; dAgg.pointsAgainst += s.pointsAgainst;
+	}
+	// tournament history: entries, titles, finals, best finish
+	const trows = (await sql`select * from league_tournaments where league_id = ${leagueId}::bigint order by id desc limit 50`) as any[];
+	const history: { name: string; status: string; finish: string | null }[] = [];
+	let titles = 0, finals = 0;
+	for (const t of trows) {
+		const entrants = (t.entrants ?? []) as Entrant[];
+		const mine = entrants.find((e) => e.key === target.id || (e.key.includes("+") && teamMembers(e.key).includes(target.id)));
+		if (!mine) continue;
+		let finish: string | null = null;
+		if (t.champion_side) {
+			if (t.champion_side === mine.key) { finish = "Won"; titles++; finals++; }
+			else {
+				const tm = (await sql`select t_round from league_matches where tournament_id = ${t.id}::bigint and status = 'finished'
+					and (player_a = ${target.id}::bigint or player_b = ${target.id}::bigint
+						or team_a @> ${JSON.stringify([target.id])}::jsonb or team_b @> ${JSON.stringify([target.id])}::jsonb)`) as any[];
+				const rounds = bracketPlan(entrants.map((e) => e.key)).rounds;
+				const maxRound = tm.reduce((mx, x) => Math.max(mx, Number(x.t_round ?? 1)), 0);
+				if (maxRound >= rounds) { finish = "Final"; finals++; }
+				else if (rounds - maxRound === 1) finish = "Semifinal";
+				else if (rounds - maxRound === 2) finish = "Quarterfinal";
+				else if (maxRound > 0) finish = `Round ${maxRound}`;
+			}
+		}
+		history.push({ name: t.name, status: t.status, finish });
+	}
+	const awards = (await sql`select a.*, d.glyph, d.image_mime, d.name as def_name, u.screen_name as giver from league_awards a
 		left join league_award_defs d on d.id = a.def_id left join users u on u.id = a.awarded_by
-		where a.user_id = ${target.id}::bigint or a.team_key in (select team_key from league_awards where user_id = ${target.id}::bigint)
+		where a.league_id = ${leagueId}::bigint and a.user_id = ${target.id}::bigint
 		order by a.id desc limit 50`) as any[];
-	// team awards: any award whose team contains this player
-	const teamAwards = (await sql`select a.*, d.glyph, u.screen_name as giver from league_awards a
+	const teamAwards = (await sql`select a.*, d.glyph, d.image_mime, u.screen_name as giver from league_awards a
 		left join league_award_defs d on d.id = a.def_id left join users u on u.id = a.awarded_by
-		where a.team_key is not null order by a.id desc limit 100`) as any[];
+		where a.league_id = ${leagueId}::bigint and a.team_key is not null order by a.id desc limit 100`) as any[];
+	const trophyRow = (a: any) => ({ label: a.label, glyph: a.glyph ?? "", image: a.def_id && a.image_mime ? awardImagePath(String(a.def_id)) : null, note: a.note, giver: a.giver, at: a.created_at, team: a.team_key });
 	const trophy = [
-		...awards.map((a) => ({ label: a.label, glyph: a.glyph ?? "", note: a.note, giver: a.giver, at: a.created_at, team: a.team_key })),
-		...teamAwards.filter((a) => a.team_key.split("+").includes(target.id) && !awards.some((x) => String(x.id) === String(a.id)))
-			.map((a) => ({ label: a.label, glyph: a.glyph ?? "", note: a.note, giver: a.giver, at: a.created_at, team: a.team_key })),
+		...awards.map(trophyRow),
+		...teamAwards.filter((a) => a.team_key.split("+").includes(target.id) && !awards.some((x) => String(x.id) === String(a.id))).map(trophyRow),
 	].sort((x, y) => String(y.at).localeCompare(String(x.at)));
-	const prizesWon = (await sql`select * from league_prizes where winner_user_id = ${target.id}::bigint
-		or (winner_side is not null and winner_side like ${`%${target.id}%`}) order by id desc limit 30`) as any[];
-	const bets = (await sql`select * from league_bets where bettor_id = ${target.id}::bigint order by id desc limit 200`) as any[];
-	const betStats = bettingStats(bets);
+	const prizesWon = (await sql`select * from league_prizes where league_id = ${leagueId}::bigint and (winner_user_id = ${target.id}::bigint
+		or (winner_side is not null and winner_side like ${`%${target.id}%`})) order by id desc limit 30`) as any[];
+	// a player's betting record is theirs (and the league's) to see —
+	// never part of the public stat view
+	const seeBetting = viewer.id === target.id || access.member;
+	const bets = seeBetting ? (await sql`select * from league_bets b join league_matches m on m.id = b.match_id
+		where m.league_id = ${leagueId}::bigint and b.bettor_id = ${target.id}::bigint order by b.id desc limit 200`) as any[] : [];
 	const partners = doublesPartners(doubles, target.id);
 	const partnerUsers = await usersByIds([...partners.keys()]);
-	const upcoming = (await sql`select * from league_matches where status in ('scheduled', 'live')
+	const upcoming = (await sql`select * from league_matches where league_id = ${leagueId}::bigint and status in ('scheduled', 'live')
 		and (player_a = ${target.id}::bigint or player_b = ${target.id}::bigint
 			or team_a @> ${JSON.stringify([target.id])}::jsonb or team_b @> ${JSON.stringify([target.id])}::jsonb)
 		order by scheduled_at nulls last, id limit 10`) as any[];
 	const matchUsers = await collectUsers(upcoming);
 	return {
-		player: { id: target.id, screen_name: target.screen_name, name: target.name, nickname: r.nickname, style: r.style, handicap: Number(r.handicap) },
-		standing: s ? { played: s.played, won: s.won, lost: s.lost, gamesWon: s.gamesWon, gamesLost: s.gamesLost, winPct: s.played ? Math.round((s.won / s.played) * 100) : 0, streak: s.streak, form: s.form.slice(-5) } : { played: 0, won: 0, lost: 0, gamesWon: 0, gamesLost: 0, winPct: 0, streak: 0, form: [] },
+		league: await leagueMeta(leagueId),
+		access: { member: access.member, commissioner: access.commissioner, canView: access.canView },
+		player: { id: target.id, screen_name: target.screen_name, name: info(users, target.id).name, avatar_url: info(users, target.id).avatar_url, nickname: r.nickname, style: r.style, handicap: Number(r.handicap), color: r.color },
+		standing: { played: stats.played, won: stats.won, lost: stats.lost, gamesWon: stats.gamesWon, gamesLost: stats.gamesLost, winPct: stats.played ? Math.round((stats.won / stats.played) * 100) : 0, streak: stats.streak, form: stats.form },
+		stats: { pointsFor: stats.pointsFor, pointsAgainst: stats.pointsAgainst, avgPointsPerGame: stats.avgPointsPerGame, pointDiff: stats.pointDiff, longestWinStreak: stats.longestWinStreak },
+		recentLog: stats.recent.map((x) => ({ opponent: info(users, x.opponentKey).screen_name, games: x.games, won: x.won })),
 		ladderPos: pos.has(target.id) ? pos.get(target.id)! + 1 : null,
 		nemesis: nem ? { screen_name: info(users, nem.key).screen_name, wins: nem.wins } : null,
 		doubles: [...partners.entries()].map(([pid, rec]) => ({ partner: info(partnerUsers, pid).screen_name, ...rec })),
+		doublesLine: { ...dAgg, winPct: dAgg.played ? Math.round((dAgg.won / dAgg.played) * 100) : 0 },
+		tournaments: { entries: history.length, titles, finals, history: history.slice(0, 10) },
 		trophyCase: trophy,
 		prizesWon: prizesWon.map((p) => ({ name: p.name, description: p.description, amount: p.amount_cents == null ? null : Number(p.amount_cents), at: p.awarded_at })),
-		betting: betStats,
+		betting: seeBetting ? bettingStats(bets) : null,
 		upcoming: await Promise.all(upcoming.map((m) => shapeMatch(m, matchUsers, rosterById))),
 		isMe: viewer.id === target.id,
 	};
@@ -668,43 +868,114 @@ export function bettingStats(bets: any[]) {
 	return { wagered, net: returned - wagered, biggestWin, worstLoss, won, lost };
 }
 
-export async function bettingData(viewer: Viewer) {
-	const roster = await rosterRows();
+export async function bettingData(viewer: Viewer, leagueId: string) {
+	const access = await leagueAccess(viewer, leagueId);
+	if (!access.canView) throw new LeagueError("This league is private — your account isn't on its list.");
+	const meta = await leagueMeta(leagueId);
+	const roster = await rosterRows(leagueId);
 	const rosterById = rosterMap(roster);
-	const { pos } = await ladderPositions();
-	const open = (await sql`select * from league_matches where status = 'scheduled' order by scheduled_at nulls last, id limit 50`) as any[];
+	const { pos } = await ladderPositions(leagueId);
+	const open = (await sql`select * from league_matches where league_id = ${leagueId}::bigint and status = 'scheduled' order by scheduled_at nulls last, id limit 50`) as any[];
 	const users = await collectUsers(open);
 	const matches = [];
 	for (const m of open) matches.push({ match: await shapeMatch(m, users, rosterById), pools: await poolsForMatch(m, pos, roster.length) });
 	const mine = (await sql`select b.*, m.player_a, m.player_b, m.team_a, m.team_b, m.kind, m.status as match_status from league_bets b
-		join league_matches m on m.id = b.match_id where b.bettor_id = ${viewer.id}::bigint order by b.id desc limit 100`) as any[];
-	const settled = (await sql`select bettor_id::text as id, sum(amount_cents)::bigint as wagered, sum(payout_cents)::bigint as paid,
-			max(case when status = 'won' then payout_cents - amount_cents else 0 end)::bigint as best
-		from league_bets where status in ('won', 'lost', 'refunded') group by bettor_id`) as any[];
+		join league_matches m on m.id = b.match_id where m.league_id = ${leagueId}::bigint and b.bettor_id = ${viewer.id}::bigint order by b.id desc limit 100`) as any[];
+	// the bettor leaderboard names names, so it's members-only data even
+	// in a public league (aggregate pools are the public view)
+	const settled = access.member ? (await sql`select b.bettor_id::text as id, sum(b.amount_cents)::bigint as wagered, sum(b.payout_cents)::bigint as paid,
+			max(case when b.status = 'won' then b.payout_cents - b.amount_cents else 0 end)::bigint as best
+		from league_bets b join league_matches m on m.id = b.match_id
+		where m.league_id = ${leagueId}::bigint and b.status in ('won', 'lost', 'refunded') group by b.bettor_id`) as any[] : [];
 	const bettorUsers = await usersByIds(settled.map((r) => r.id));
 	return {
-		name: await leagueName(),
-		access: await leagueAccess(viewer),
+		league: meta,
+		name: meta.name,
+		sport: meta.sport,
+		access: { commissioner: access.commissioner, member: access.member, isPlayer: access.isPlayer, canView: access.canView, canBet: access.member || (meta.isPublic && meta.outsiderBetting) },
 		viewer: { id: viewer.id, screen_name: viewer.screen_name },
 		balance: await balanceOf(viewer.id),
+		strip: await stripData(leagueId, rosterById),
 		matches,
 		myBets: mine.map((b) => ({ id: String(b.id), matchId: String(b.match_id), side: b.side, propKey: b.prop_key, customBetId: b.custom_bet_id ? String(b.custom_bet_id) : null, amount: Number(b.amount_cents), status: b.status, payout: Number(b.payout_cents), matchStatus: b.match_status })),
 		myStats: bettingStats(mine),
 		leaderboard: settled.map((r) => ({ screen_name: info(bettorUsers, r.id).screen_name, wagered: Number(r.wagered), net: Number(r.paid) - Number(r.wagered), biggestWin: Number(r.best) })).sort((a, b) => b.net - a.net).slice(0, 20),
+		biggestBets: meta.showBiggestBets ? await biggestBetsFor(leagueId, rosterById) : null,
 	};
+}
+
+// The leagues a viewer can reach from the Betting tab: public ones
+// (aggregate view; betting itself may still be members-only) plus their
+// own private ones.
+export async function bettingLeagues(viewer: Viewer) {
+	const leagues = (await sql`select * from leagues order by id`) as any[];
+	const out = [];
+	for (const l of leagues) {
+		const access = await leagueAccess(viewer, String(l.id));
+		if (!access.canView) continue;
+		out.push({
+			id: String(l.id), name: l.name, sport: sportInfo(l.sport), isPublic: !!l.public,
+			member: access.member, commissioner: access.commissioner,
+			canBet: access.member || (!!l.public && !!l.outsider_betting),
+		});
+	}
+	return { leagues: out };
+}
+
+// The league controls view (commissioners only — the caller checks):
+// every market on every current match, what the league has closed or
+// voided, the money in each pool, and who bet what.
+export async function controlsData(viewer: Viewer, leagueId: string) {
+	const roster = await rosterRows(leagueId);
+	const rosterById = rosterMap(roster);
+	const { pos } = await ladderPositions(leagueId);
+	const matches = (await sql`select * from league_matches where league_id = ${leagueId}::bigint and status in ('scheduled', 'live', 'finished')
+		order by case status when 'live' then 0 when 'scheduled' then 1 else 2 end, id desc limit 40`) as any[];
+	const users = await collectUsers(matches);
+	const out = [];
+	let openWagered = 0;
+	for (const m of matches) {
+		const pools = await poolsForMatch(m, pos, roster.length);
+		const closures = ((await sql`select market_key from league_market_closures where match_id = ${m.id}::bigint`) as any[]).map((r) => r.market_key as string);
+		const bets = (await sql`select b.*, u.screen_name as bettor from league_bets b join users u on u.id = b.bettor_id
+			where b.match_id = ${m.id}::bigint order by b.amount_cents desc limit 100`) as any[];
+		openWagered += bets.filter((b) => b.status === "open").reduce((s, b) => s + Number(b.amount_cents), 0);
+		out.push({
+			match: await shapeMatch(m, users, rosterById),
+			pools,
+			bettingClosed: !!m.betting_closed,
+			closures,
+			bets: bets.map((b) => ({ id: String(b.id), bettor: b.bettor, marketKey: marketKeyOf(b), side: b.side, amount: Number(b.amount_cents), status: b.status, payout: Number(b.payout_cents) })),
+		});
+	}
+	return { league: await leagueMeta(leagueId), openWagered, matches: out };
 }
 
 export async function tournamentData(viewer: Viewer, tournamentId: string) {
 	if (!idOk(tournamentId)) throw new LeagueError("Choose a tournament.");
 	const [t] = await sql`select * from league_tournaments where id = ${tournamentId}::bigint`;
 	if (!t) throw new LeagueError("No such tournament.");
+	const leagueId = String(t.league_id ?? DEFAULT_LEAGUE_ID);
+	const access = await leagueAccess(viewer, leagueId);
+	if (!access.canView) throw new LeagueError("This league is private — your account isn't on its list.");
 	const matches = (await sql`select * from league_matches where tournament_id = ${t.id}::bigint order by t_round, t_slot`) as any[];
-	const roster = rosterMap(await rosterRows());
+	const roster = rosterMap(await rosterRows(leagueId));
+	const entrants = (t.entrants ?? []) as Entrant[];
+	const entrantUsers = await usersByIds(entrants.flatMap((e) => e.players));
 	const users = await collectUsers(matches);
 	const prizes = (await sql`select * from league_prizes where tournament_id = ${t.id}::bigint order by id`) as any[];
 	return {
-		tournament: { id: String(t.id), name: t.name, status: t.status, champion: t.champion_side, entrants: t.entrants ?? [], createdAt: t.created_at },
-		access: await leagueAccess(viewer),
+		tournament: {
+			id: String(t.id), leagueId, name: t.name, description: t.description ?? "", status: t.status, champion: t.champion_side,
+			championLabel: t.champion_side ? labelForKey(t.champion_side, entrantUsers, roster) : null,
+			entrants: entrants.map((e) => ({
+				key: e.key, seed: e.seed, label: labelForKey(e.key, entrantUsers, roster),
+				players: e.players.map((id) => { const u = info(entrantUsers, id), r = roster.get(id); return { id, screen_name: u.screen_name, avatar_url: u.avatar_url ?? "", color: playerColor(r?.color, r?._idx ?? 0) }; }),
+			})),
+			createdAt: t.created_at,
+		},
+		league: await leagueMeta(leagueId),
+		access,
 		matches: await Promise.all(matches.map((m) => shapeMatch(m, users, roster))),
 		prizes: prizes.map((p) => ({ id: String(p.id), name: p.name, description: p.description, amount: p.amount_cents == null ? null : Number(p.amount_cents), winnerSide: p.winner_side, awardedAt: p.awarded_at })),
 	};
@@ -712,9 +983,9 @@ export async function tournamentData(viewer: Viewer, tournamentId: string) {
 
 // --------------------------------------------------------- mutations
 
-async function ensurePlayerTx(tx: Tx, userId: string, actorId: string) {
-	await tx`insert into league_members (user_id, added_by) values (${userId}::bigint, ${actorId}::bigint) on conflict do nothing`;
-	await tx`insert into league_players (user_id) values (${userId}::bigint) on conflict do nothing`;
+async function ensurePlayerTx(tx: Tx, leagueId: string, userId: string, actorId: string) {
+	await tx`insert into league_members (league_id, user_id, added_by) values (${leagueId}::bigint, ${userId}::bigint, ${actorId}::bigint) on conflict do nothing`;
+	await tx`insert into league_players (league_id, user_id) values (${leagueId}::bigint, ${userId}::bigint) on conflict do nothing`;
 }
 
 async function resolveSideIds(input: any, kind: "singles" | "doubles", which: "a" | "b"): Promise<string[]> {
@@ -726,12 +997,17 @@ async function resolveSideIds(input: any, kind: "singles" | "doubles", which: "a
 }
 
 export async function placeBet(viewer: Viewer, input: any) {
-	await needMember(viewer);
 	const amount = Number(input.amountCents);
 	if (!Number.isSafeInteger(amount) || amount <= 0) throw new LeagueError("The bet is a whole number of cents over $0.");
 	return sql.begin(async (tx) => {
 		const [m] = await tx`select * from league_matches where id = ${String(input.matchId)}::bigint for update`;
 		if (!m) throw new LeagueError("No such match.");
+		// wagering is membership — unless the match's league is public
+		// AND has opened outsider betting. A private league never takes
+		// an outsider's bet, whatever its toggle says.
+		const access = await leagueAccess(viewer, String(m.league_id ?? DEFAULT_LEAGUE_ID));
+		if (!access.member && !(access.isPublic && access.outsiderBetting))
+			throw new LeagueError(access.isPublic ? "Betting on this league is members-only." : "This league is private — your account isn't on its list.");
 		if (m.status !== "scheduled") throw new LeagueError("Betting closes when the match goes live.");
 		let side: string, propKey: string | null = null, customBetId: string | null = null, line: number | null = null;
 		if (input.customBetId) {
@@ -748,6 +1024,12 @@ export async function placeBet(viewer: Viewer, input: any) {
 			side = String(input.side ?? "");
 			if (side !== sideKeyOf(m, "a") && side !== sideKeyOf(m, "b")) throw new LeagueError("Pick one of the two sides.");
 		}
+		// a market the league closed by hand (or betting closed on the
+		// whole match) takes no bets, members included
+		const key = marketKeyOf({ prop_key: propKey, custom_bet_id: customBetId });
+		const closures = new Set(((await tx`select market_key from league_market_closures where match_id = ${m.id}::bigint`) as any[]).map((r) => r.market_key as string));
+		if (!bettingOpenFor({ status: m.status, matchClosed: !!m.betting_closed, closures }, key))
+			throw new LeagueError("Betting on that market is closed.");
 		await debitWallet(tx, viewer.id, amount, "this bet");
 		const id = newId();
 		await tx`insert into league_bets (id, match_id, bettor_id, side, prop_key, custom_bet_id, line, amount_cents)
@@ -774,27 +1056,160 @@ async function dispatch(req: Request, viewer: Viewer | null, action: string, act
 	}
 }
 
-const comm = (viewer: Viewer | null) => needCommissioner(viewer);
-const member = (viewer: Viewer | null) => needMember(viewer);
+const comm = (viewer: Viewer | null, leagueId: string) => needCommissioner(viewer, leagueId);
+const member = (viewer: Viewer | null, leagueId: string) => needMember(viewer, leagueId);
+const lidOf = (b: any) => String(b?.leagueId ?? DEFAULT_LEAGUE_ID);
+const lidOfMatch = (m: any) => String(m.league_id ?? DEFAULT_LEAGUE_ID);
+
+// -------------------------------------------------- shared market writes
+// Custom markets are created/settled/voided from the match page, the
+// Sports commissioner panel and the Betting controls tab alike — one
+// implementation, commissioner-checked against the match's league.
+
+async function customBetCreateFn(viewer: Viewer, b: any) {
+	const m = await getMatch(String(b.matchId));
+	await comm(viewer, lidOfMatch(m));
+	if (m.status === "finished" || m.status === "cancelled") throw new LeagueError("That match is decided — markets close with it.");
+	const question = String(b.question ?? "").trim().slice(0, 140);
+	const labelA = String(b.labelA ?? "").trim().slice(0, 40), labelB = String(b.labelB ?? "").trim().slice(0, 40);
+	if (!question || !labelA || !labelB) throw new LeagueError("Give the market a question and two labelled sides.");
+	const auto = customBetAuto(b.autoKey ? String(b.autoKey) : null);
+	const params: Record<string, number> = {};
+	if (auto?.needs === "margin") params.margin = Number(b.margin);
+	if (auto?.needs === "line") params.line = Number(b.line);
+	if (auto && auto.settle({ games: [[11, 0]], bestOf: 5, winnerSide: "a" }, params) === null && (params.margin !== undefined || params.line !== undefined))
+		throw new LeagueError("That auto-settle rule needs its number.");
+	const id = newId();
+	await sql`insert into league_custom_bets (id, match_id, creator_id, question, label_a, label_b, auto_key, auto_params)
+		values (${id}::bigint, ${m.id}::bigint, ${viewer.id}::bigint, ${question}, ${labelA}, ${labelB}, ${auto?.key ?? null}, ${JSON.stringify(params)}::text::jsonb)`;
+	await audit(viewer, "league_custom_bet_create", id, { matchId: String(m.id) });
+	return { id };
+}
+
+async function voidCustomBetTx(tx: Tx, c: any) {
+	const bets = (await tx`select * from league_bets where custom_bet_id = ${c.id}::bigint and status = 'open' for update`) as any[];
+	await applyOutcomes(tx, bets, refundOutcomes(bets.map((x) => ({ id: String(x.id), side: String(x.side), amount: Number(x.amount_cents) }))));
+	await tx`update league_custom_bets set status = 'void', settled_at = now() where id = ${c.id}::bigint`;
+}
+
+async function customBetSettleFn(viewer: Viewer, b: any) {
+	if (b.option !== "a" && b.option !== "b") throw new LeagueError("Pick the winning side.");
+	const [c0] = await sql`select match_id from league_custom_bets where id = ${String(b.id)}::bigint`;
+	if (!c0) throw new LeagueError("No such market.");
+	const m0 = await getMatch(String(c0.match_id));
+	await comm(viewer, lidOfMatch(m0));
+	await sql.begin(async (tx) => {
+		const [c] = await tx`select * from league_custom_bets where id = ${String(b.id)}::bigint for update`;
+		if (!c || c.status !== "open") throw new LeagueError("That market isn't open.");
+		const [m] = await tx`select status from league_matches where id = ${c.match_id}::bigint`;
+		if (m?.status !== "finished") throw new LeagueError("The match hasn't finished yet.");
+		const bets = (await tx`select * from league_bets where custom_bet_id = ${c.id}::bigint and status = 'open' for update`) as any[];
+		await applyOutcomes(tx, bets, poolPayouts(bets.map((x) => ({ id: String(x.id), side: String(x.side), amount: Number(x.amount_cents) })), b.option));
+		await tx`update league_custom_bets set status = 'settled', winner_option = ${b.option}, settled_at = now() where id = ${c.id}::bigint`;
+	});
+	await audit(viewer, "league_custom_bet_settle", String(b.id), { option: b.option });
+	return { ok: true };
+}
+
+async function customBetVoidFn(viewer: Viewer, b: any) {
+	const [c0] = await sql`select match_id from league_custom_bets where id = ${String(b.id)}::bigint`;
+	if (!c0) throw new LeagueError("No such market.");
+	const m0 = await getMatch(String(c0.match_id));
+	await comm(viewer, lidOfMatch(m0));
+	await sql.begin(async (tx) => {
+		const [c] = await tx`select * from league_custom_bets where id = ${String(b.id)}::bigint for update`;
+		if (!c || c.status !== "open") throw new LeagueError("That market isn't open.");
+		await voidCustomBetTx(tx, c);
+	});
+	await audit(viewer, "league_custom_bet_void", String(b.id), {});
+	return { ok: true };
+}
+
+// ------------------------------------------------------------ directory
+
+// The Sports tab landing: every league the viewer may see — public
+// leagues for everyone, private ones only for their own people — with
+// headline stats. Grouping by sport happens in the page.
+export async function directoryData(viewer: Viewer) {
+	const leagues = (await sql`select * from leagues order by id`) as any[];
+	const out = [];
+	for (const l of leagues) {
+		const access = await leagueAccess(viewer, String(l.id));
+		if (!access.canView) continue;
+		const lid = String(l.id);
+		const rosterById = rosterMap(await rosterRows(lid));
+		const [{ players }] = await sql`select count(*)::int as players from league_players where league_id = ${l.id}::bigint`;
+		const [{ played }] = await sql`select count(*)::int as played from league_matches where league_id = ${l.id}::bigint and status = 'finished'`;
+		const [{ live }] = await sql`select count(*)::int as live from league_matches where league_id = ${l.id}::bigint and status = 'live'`;
+		const [lt] = await sql`select * from league_tournaments where league_id = ${l.id}::bigint and champion_side is not null order by finished_at desc nulls last, id desc limit 1`;
+		let champion: string | null = null;
+		if (lt?.champion_side) {
+			const users = await usersByIds(teamMembers(lt.champion_side));
+			champion = labelForKey(lt.champion_side, users, rosterById);
+		}
+		out.push({
+			id: lid, name: l.name, bio: l.bio ?? "", sport: sportInfo(l.sport), isPublic: !!l.public,
+			players, matchesPlayed: played, liveNow: live,
+			latestTournament: lt ? { name: lt.name, champion } : null,
+			access: { member: access.member, commissioner: access.commissioner, isPlayer: access.isPlayer, isOperator: access.isOperator },
+		});
+	}
+	return { leagues: out, canCreate: isRootViewer(viewer) || viewer.role === "admin", viewer: { id: viewer.id, screen_name: viewer.screen_name } };
+}
 
 export async function sportsApi(req: Request, viewer: Viewer | null, action: string): Promise<Response> {
 	return dispatch(req, viewer, action, {
-		data: async () => { await member(viewer); return dashboardData(viewer!); },
-		match: async (b) => { await member(viewer); return matchData(viewer!, String(b.id)); },
-		player: async (b) => { await member(viewer); return playerData(viewer!, String(b.handle ?? "")); },
-		tournament: async (b) => { await member(viewer); return tournamentData(viewer!, String(b.id)); },
+		directory: async () => directoryData(viewer!),
+		createLeague: async (b) => {
+			needLeagueCreator(viewer);
+			const name = String(b.name ?? "").trim().slice(0, 80);
+			if (!name) throw new LeagueError("Give the league a name.");
+			const sport = String(b.sport ?? "").trim().slice(0, 40);
+			const id = newId();
+			await sql.begin(async (tx) => {
+				await tx`insert into leagues (id, name, sport, created_by) values (${id}::bigint, ${name}, ${sport || null}, ${viewer!.id}::bigint)`;
+				for (const def of BUILTIN_VOTE_DEFS)
+					await tx`insert into league_vote_defs (id, league_id, key, title, builtin) values (${newId()}::bigint, ${id}::bigint, ${def.key}, ${def.title}, true)`;
+				await tx`insert into league_operators (league_id, user_id, added_by) values (${id}::bigint, ${viewer!.id}::bigint, ${viewer!.id}::bigint) on conflict do nothing`;
+			});
+			await audit(viewer!, "league_create", id, { name });
+			return { id };
+		},
+		data: async (b) => dashboardData(viewer!, lidOf(b)),
+		match: async (b) => matchData(viewer!, String(b.id)),
+		player: async (b) => {
+			let lid = lidOf(b);
+			if (b.leagueId == null) {
+				// the bare /sports/player/<handle> route: the player's
+				// first league, if they have one
+				const target = await localAccount(String(b.handle ?? ""));
+				const [row] = await sql`select league_id::text as league_id from league_players where user_id = ${target.id}::bigint order by league_id limit 1`;
+				if (row) lid = row.league_id;
+			}
+			return playerData(viewer!, lid, String(b.handle ?? ""));
+		},
+		tournament: async (b) => tournamentData(viewer!, String(b.id)),
 		saveProfile: async (b) => {
-			await member(viewer);
+			const lid = lidOf(b);
+			await member(viewer, lid);
 			const nickname = String(b.nickname ?? "").trim().slice(0, 30);
 			const style = String(b.style ?? "").trim().slice(0, 140);
-			const [r] = await sql`update league_players set nickname = ${nickname}, style = ${style} where user_id = ${viewer!.id}::bigint returning user_id`;
+			let color: string | null | undefined;
+			if (b.color !== undefined) {
+				if (b.color === "" || b.color === null) color = null;
+				else if (isHexColor(b.color)) color = b.color.toLowerCase();
+				else throw new LeagueError("A color is a hex value like #1d9bf0.");
+			}
+			const [r] = color === undefined
+				? await sql`update league_players set nickname = ${nickname}, style = ${style} where league_id = ${lid}::bigint and user_id = ${viewer!.id}::bigint returning user_id`
+				: await sql`update league_players set nickname = ${nickname}, style = ${style}, color = ${color} where league_id = ${lid}::bigint and user_id = ${viewer!.id}::bigint returning user_id`;
 			if (!r) throw new LeagueError("Only league players have a profile to edit.");
 			return { ok: true };
 		},
 		// ---- scoring: the commissioner, the match's creator, or a player in it
 		report: async (b) => {
-			await member(viewer);
 			const m = await getMatch(String(b.id));
+			await member(viewer, lidOfMatch(m));
 			if (!(await canScore(viewer!, m))) throw new LeagueError("Only the league, or a player in this match, can report it.");
 			if (m.status === "finished" || m.status === "cancelled") throw new LeagueError("That match is already decided.");
 			const games = (Array.isArray(b.games) ? b.games : []).map((g: any) => [Number(g?.[0]), Number(g?.[1])] as GameScore);
@@ -805,16 +1220,16 @@ export async function sportsApi(req: Request, viewer: Viewer | null, action: str
 			return { ok: true };
 		},
 		scoreStart: async (b) => {
-			await member(viewer);
 			const m = await getMatch(String(b.id));
+			await member(viewer, lidOfMatch(m));
 			if (!(await canScore(viewer!, m))) throw new LeagueError("Only the league, or a player in this match, can keep score.");
 			if (m.status !== "scheduled") throw new LeagueError("That match isn't waiting to start.");
 			await sql`update league_matches set status = 'live', live_a = ${Number(m.handicap_a)}, live_b = ${Number(m.handicap_b)} where id = ${m.id}::bigint`;
 			return { ok: true };
 		},
 		scorePoint: async (b) => {
-			await member(viewer);
 			const m = await getMatch(String(b.id));
+			await member(viewer, lidOfMatch(m));
 			if (!(await canScore(viewer!, m))) throw new LeagueError("Only the league, or a player in this match, can keep score.");
 			if (m.status !== "live") throw new LeagueError("That match isn't live.");
 			const delta = Number(b.delta) === -1 ? -1 : 1;
@@ -826,8 +1241,8 @@ export async function sportsApi(req: Request, viewer: Viewer | null, action: str
 			return { live: { a: b.side === "a" ? next : Number(m.live_a), b: b.side === "b" ? next : Number(m.live_b) } };
 		},
 		scoreGame: async (b) => {
-			await member(viewer);
 			const m = await getMatch(String(b.id));
+			await member(viewer, lidOfMatch(m));
 			if (!(await canScore(viewer!, m))) throw new LeagueError("Only the league, or a player in this match, can keep score.");
 			if (m.status !== "live") throw new LeagueError("That match isn't live.");
 			const cur: GameScore = [Number(m.live_a), Number(m.live_b)];
@@ -845,87 +1260,162 @@ export async function sportsApi(req: Request, viewer: Viewer | null, action: str
 			return { finished: false, games };
 		},
 		vote: async (b) => {
-			await member(viewer);
 			const [w] = await sql`select * from league_vote_windows where id = ${String(b.windowId)}::bigint and status = 'open'`;
 			if (!w) throw new LeagueError("That vote isn't open.");
+			const lid = String(w.league_id ?? DEFAULT_LEAGUE_ID);
+			await member(viewer, lid);
 			const choice = String(b.choice ?? "");
-			const [p] = await sql`select user_id from league_players where user_id = ${choice}::bigint`;
+			const [p] = await sql`select user_id from league_players where league_id = ${lid}::bigint and user_id = ${choice}::bigint`;
 			if (!p) throw new LeagueError("Vote for a league player.");
 			await sql`insert into league_votes (window_id, voter_id, choice_side) values (${w.id}::bigint, ${viewer!.id}::bigint, ${choice})
 				on conflict (window_id, voter_id) do update set choice_side = excluded.choice_side`;
 			return { ok: true };
 		},
-		// ---- league-only creation and management (the commissioner)
+		// ---- league-only settings and management (the commissioner)
 		rename: async (b) => {
-			await comm(viewer);
+			const lid = lidOf(b);
+			await comm(viewer, lid);
 			const name = String(b.name ?? "").trim().slice(0, 80);
 			if (!name) throw new LeagueError("Give the league a name.");
-			await sql`insert into league_meta (id, name) values (1, ${name}) on conflict (id) do update set name = excluded.name, updated_at = now()`;
+			await sql`update leagues set name = ${name} where id = ${lid}::bigint`;
+			return { ok: true };
+		},
+		setBio: async (b) => {
+			const lid = lidOf(b);
+			await comm(viewer, lid);
+			// the league bio is deliberately uncapped (cole, Dec 13):
+			// whatever the league writes is stored whole
+			await sql`update leagues set bio = ${String(b.bio ?? "")} where id = ${lid}::bigint`;
+			return { ok: true };
+		},
+		setSport: async (b) => {
+			const lid = lidOf(b);
+			await comm(viewer, lid);
+			const sport = String(b.sport ?? "").trim().slice(0, 40);
+			if (!sport) throw new LeagueError("Name the sport.");
+			const before = await leagueMeta(lid);
+			const next = sportInfo(sport);
+			// a league still carrying its sport-derived default title
+			// follows the sport; a league renamed by hand keeps its name
+			if (before.name === defaultLeagueName(before.sport.name))
+				await sql`update leagues set sport = ${next.name}, name = ${defaultLeagueName(next.name)} where id = ${lid}::bigint`;
+			else
+				await sql`update leagues set sport = ${next.name} where id = ${lid}::bigint`;
+			await audit(viewer!, "league_sport_set", lid, { sport: next.name });
+			return { ok: true, sport: next };
+		},
+		setVisibility: async (b) => {
+			const lid = lidOf(b);
+			await comm(viewer, lid);
+			await sql`update leagues set public = ${!!b.public} where id = ${lid}::bigint`;
+			await audit(viewer!, "league_visibility_set", lid, { public: !!b.public });
+			return { ok: true };
+		},
+		setToggles: async (b) => {
+			const lid = lidOf(b);
+			await comm(viewer, lid);
+			if (b.outsiderBetting !== undefined) await sql`update leagues set outsider_betting = ${!!b.outsiderBetting} where id = ${lid}::bigint`;
+			if (b.showBiggestBets !== undefined) await sql`update leagues set show_biggest_bets = ${!!b.showBiggestBets} where id = ${lid}::bigint`;
+			await audit(viewer!, "league_toggles_set", lid, { outsiderBetting: b.outsiderBetting, showBiggestBets: b.showBiggestBets });
+			return { ok: true };
+		},
+		operatorAdd: async (b) => {
+			const lid = lidOf(b);
+			await comm(viewer, lid);
+			const u = await localAccount(b.handle);
+			await sql`insert into league_operators (league_id, user_id, added_by) values (${lid}::bigint, ${u.id}::bigint, ${viewer!.id}::bigint) on conflict do nothing`;
+			await audit(viewer!, "league_operator_add", u.id, { leagueId: lid, handle: u.screen_name });
+			return { ok: true };
+		},
+		operatorRemove: async (b) => {
+			const lid = lidOf(b);
+			await comm(viewer, lid);
+			const u = await localAccount(b.handle);
+			await sql`delete from league_operators where league_id = ${lid}::bigint and user_id = ${u.id}::bigint`;
+			await audit(viewer!, "league_operator_remove", u.id, { leagueId: lid, handle: u.screen_name });
 			return { ok: true };
 		},
 		memberAdd: async (b) => {
-			await comm(viewer);
+			const lid = lidOf(b);
+			await comm(viewer, lid);
 			const u = await localAccount(b.handle);
-			await sql`insert into league_members (user_id, added_by) values (${u.id}::bigint, ${viewer!.id}::bigint) on conflict do nothing`;
-			await audit(viewer!, "league_member_add", u.id, { handle: u.screen_name });
+			await sql`insert into league_members (league_id, user_id, added_by) values (${lid}::bigint, ${u.id}::bigint, ${viewer!.id}::bigint) on conflict do nothing`;
+			await audit(viewer!, "league_member_add", u.id, { leagueId: lid, handle: u.screen_name });
 			return { ok: true };
 		},
 		memberRemove: async (b) => {
-			await comm(viewer);
+			const lid = lidOf(b);
+			await comm(viewer, lid);
 			const u = await localAccount(b.handle);
 			await sql.begin(async (tx) => {
-				await tx`delete from league_players where user_id = ${u.id}::bigint`;
-				await tx`delete from league_members where user_id = ${u.id}::bigint`;
+				await tx`delete from league_players where league_id = ${lid}::bigint and user_id = ${u.id}::bigint`;
+				await tx`delete from league_members where league_id = ${lid}::bigint and user_id = ${u.id}::bigint`;
 			});
-			await audit(viewer!, "league_member_remove", u.id, { handle: u.screen_name });
+			await audit(viewer!, "league_member_remove", u.id, { leagueId: lid, handle: u.screen_name });
 			return { ok: true };
 		},
 		playerAdd: async (b) => {
-			await comm(viewer);
+			const lid = lidOf(b);
+			await comm(viewer, lid);
 			const u = await localAccount(b.handle);
-			await sql.begin(async (tx) => ensurePlayerTx(tx, u.id, viewer!.id));
-			await audit(viewer!, "league_player_add", u.id, { handle: u.screen_name });
+			await sql.begin(async (tx) => ensurePlayerTx(tx, lid, u.id, viewer!.id));
+			await audit(viewer!, "league_player_add", u.id, { leagueId: lid, handle: u.screen_name });
 			return { ok: true };
 		},
 		playerRemove: async (b) => {
-			await comm(viewer);
+			const lid = lidOf(b);
+			await comm(viewer, lid);
 			const u = await localAccount(b.handle);
-			await sql`delete from league_players where user_id = ${u.id}::bigint`;
+			await sql`delete from league_players where league_id = ${lid}::bigint and user_id = ${u.id}::bigint`;
 			return { ok: true };
 		},
 		setHandicap: async (b) => {
-			await comm(viewer);
+			const lid = lidOf(b);
+			await comm(viewer, lid);
 			const u = await localAccount(b.handle);
 			const h = Number(b.handicap);
 			if (!Number.isInteger(h) || h < 0 || h > 10) throw new LeagueError("A handicap is 0 to 10 points.");
 			await sql.begin(async (tx) => {
-				await ensurePlayerTx(tx, u.id, viewer!.id);
-				await tx`update league_players set handicap = ${h} where user_id = ${u.id}::bigint`;
+				await ensurePlayerTx(tx, lid, u.id, viewer!.id);
+				await tx`update league_players set handicap = ${h} where league_id = ${lid}::bigint and user_id = ${u.id}::bigint`;
+			});
+			return { ok: true };
+		},
+		setColor: async (b) => {
+			const lid = lidOf(b);
+			await comm(viewer, lid);
+			const u = await localAccount(b.handle);
+			if (b.color !== "" && b.color !== null && !isHexColor(b.color)) throw new LeagueError("A color is a hex value like #1d9bf0.");
+			await sql.begin(async (tx) => {
+				await ensurePlayerTx(tx, lid, u.id, viewer!.id);
+				await tx`update league_players set color = ${b.color ? String(b.color).toLowerCase() : null} where league_id = ${lid}::bigint and user_id = ${u.id}::bigint`;
 			});
 			return { ok: true };
 		},
 		createMatch: async (b) => {
-			await comm(viewer);
+			const lid = lidOf(b);
+			await comm(viewer, lid);
+			const meta = await leagueMeta(lid);
 			const kind = b.kind === "doubles" ? "doubles" : "singles";
 			const aIds = await resolveSideIds(b, kind, "a");
 			const bIds = await resolveSideIds(b, kind, "b");
 			if (aIds.some((id) => bIds.includes(id))) throw new LeagueError("A player can't be on both sides.");
 			const out = await sql.begin(async (tx) => {
-				for (const id of [...aIds, ...bIds]) await ensurePlayerTx(tx, id, viewer!.id);
+				for (const id of [...aIds, ...bIds]) await ensurePlayerTx(tx, lid, id, viewer!.id);
 				return createMatchTx(tx, viewer!, {
-					kind, aIds, bIds,
+					leagueId: lid, kind, aIds, bIds,
 					scheduledAt: b.scheduledAt ? String(b.scheduledAt) : null,
-					bestOf: Number(b.bestOf) || 5, pointsToWin: Number(b.pointsToWin) || 11,
+					bestOf: Number(b.bestOf) || meta.sport.bestOf, pointsToWin: Number(b.pointsToWin) || meta.sport.pointsToWin,
 					handicapA: b.handicapA == null ? undefined : Number(b.handicapA),
 					handicapB: b.handicapB == null ? undefined : Number(b.handicapB),
 				});
 			});
-			await audit(viewer!, "league_match_create", String(out.id), { kind });
+			await audit(viewer!, "league_match_create", String(out.id), { leagueId: lid, kind });
 			return { id: String(out.id) };
 		},
 		cancelMatch: async (b) => {
-			await comm(viewer);
 			const m = await getMatch(String(b.id));
+			await comm(viewer, lidOfMatch(m));
 			if (m.tournament_id) throw new LeagueError("Tournament matches can't be cancelled — the bracket needs them.");
 			if (m.status !== "scheduled" && m.status !== "live") throw new LeagueError("That match is already decided.");
 			await sql.begin(async (tx) => {
@@ -936,8 +1426,8 @@ export async function sportsApi(req: Request, viewer: Viewer | null, action: str
 			return { ok: true };
 		},
 		correctResult: async (b) => {
-			await comm(viewer);
 			const m = await getMatch(String(b.id));
+			await comm(viewer, lidOfMatch(m));
 			if (m.status !== "finished") throw new LeagueError("Only a finished match can be corrected.");
 			const games = (Array.isArray(b.games) ? b.games : []).map((g: any) => [Number(g?.[0]), Number(g?.[1])] as GameScore);
 			const problem = validateGames(games, Number(m.best_of), Number(m.points_to_win));
@@ -964,67 +1454,94 @@ export async function sportsApi(req: Request, viewer: Viewer | null, action: str
 			return { ok: true };
 		},
 		createTournament: async (b) => {
-			await comm(viewer);
-			const out = await createTournament(viewer!, b);
-			await audit(viewer!, "league_tournament_create", out.id, { name: b.name });
+			const lid = lidOf(b);
+			await comm(viewer, lid);
+			const meta = await leagueMeta(lid);
+			const out = await createTournament(viewer!, lid, { ...b, bestOf: Number(b.bestOf) || meta.sport.bestOf, pointsToWin: Number(b.pointsToWin) || meta.sport.pointsToWin });
+			await audit(viewer!, "league_tournament_create", out.id, { leagueId: lid, name: b.name });
 			return out;
 		},
+		tournamentEdit: async (b) => {
+			const [t] = await sql`select * from league_tournaments where id = ${String(b.id)}::bigint`;
+			if (!t) throw new LeagueError("No such tournament.");
+			await comm(viewer, String(t.league_id ?? DEFAULT_LEAGUE_ID));
+			if (b.name !== undefined) {
+				const name = String(b.name ?? "").trim().slice(0, 120);
+				if (!name) throw new LeagueError("Give the tournament a name.");
+				await sql`update league_tournaments set name = ${name} where id = ${t.id}::bigint`;
+			}
+			if (b.description !== undefined)
+				await sql`update league_tournaments set description = ${String(b.description ?? "").slice(0, 2000)} where id = ${t.id}::bigint`;
+			return { ok: true };
+		},
 		closeTournament: async (b) => {
-			await comm(viewer);
-			const [t] = await sql`select id from league_tournaments where id = ${String(b.id)}::bigint and status in ('open', 'finished')`;
-			if (!t) throw new LeagueError("No open tournament by that id.");
+			const [t] = await sql`select * from league_tournaments where id = ${String(b.id)}::bigint`;
+			if (!t) throw new LeagueError("No such tournament.");
+			await comm(viewer, String(t.league_id ?? DEFAULT_LEAGUE_ID));
+			if (t.status !== "open" && t.status !== "finished") throw new LeagueError("No open tournament by that id.");
 			await sql`update league_tournaments set status = 'closed' where id = ${t.id}::bigint`;
 			return { ok: true };
 		},
 		awardDefCreate: async (b) => {
-			await comm(viewer);
+			const lid = lidOf(b);
+			await comm(viewer, lid);
 			const name = String(b.name ?? "").trim().slice(0, 60);
 			if (!name) throw new LeagueError("Give the award a name.");
 			const id = newId();
-			await sql`insert into league_award_defs (id, creator_id, name, description, glyph)
-				values (${id}::bigint, ${viewer!.id}::bigint, ${name}, ${String(b.description ?? "").slice(0, 300)}, ${String(b.glyph ?? "").slice(0, 8)})`;
+			await sql`insert into league_award_defs (id, league_id, creator_id, name, description, glyph)
+				values (${id}::bigint, ${lid}::bigint, ${viewer!.id}::bigint, ${name}, ${String(b.description ?? "").slice(0, 300)}, ${String(b.glyph ?? "").slice(0, 8)})`;
 			return { id };
 		},
+		awardDefs: async (b) => {
+			const lid = lidOf(b);
+			await needViewer(viewer, lid);
+			const defs = (await sql`select d.id, d.name, d.description, d.glyph, d.image_mime, u.screen_name as creator from league_award_defs d join users u on u.id = d.creator_id where d.league_id = ${lid}::bigint order by d.id`) as any[];
+			return { defs: defs.map((d) => ({ id: String(d.id), name: d.name, description: d.description, glyph: d.glyph, image: d.image_mime ? awardImagePath(String(d.id)) : null, creator: d.creator })) };
+		},
 		awardGive: async (b) => {
-			const access = await comm(viewer);
+			let lid = lidOf(b);
+			let def: any = null;
+			if (b.defId) {
+				const [d] = await sql`select * from league_award_defs where id = ${String(b.defId)}::bigint`;
+				if (!d) throw new LeagueError("No such award.");
+				def = d; lid = String(d.league_id ?? DEFAULT_LEAGUE_ID);
+			}
+			const access = await comm(viewer, lid);
 			const side = String(b.side ?? "");
 			if (!side) throw new LeagueError("Choose who gets it.");
-			let label = String(b.label ?? "").trim().slice(0, 60), defId: string | null = null, glyphDef: any = null;
-			if (b.defId) {
-				const [def] = await sql`select * from league_award_defs where id = ${String(b.defId)}::bigint`;
-				if (!def) throw new LeagueError("No such award.");
-				glyphDef = def; defId = String(def.id); label = def.name;
+			let label = String(b.label ?? "").trim().slice(0, 60), defId: string | null = null;
+			if (def) {
+				defId = String(def.id); label = def.name;
 				if (!canGiveAward({ commissioner: access.commissioner, actorId: viewer!.id, defCreatorId: String(def.creator_id) }))
 					throw new LeagueError("Only the league can give awards.");
 			}
 			if (!label) throw new LeagueError("Name the award.");
-			await sql.begin(async (tx) => giveAwardTx(tx, viewer!, { sideKey: side, label, note: String(b.note ?? "").slice(0, 200), defId }));
-			void glyphDef;
-			await audit(viewer!, "league_award_give", side, { label });
+			await sql.begin(async (tx) => giveAwardTx(tx, viewer!, { leagueId: lid, sideKey: side, label, note: String(b.note ?? "").slice(0, 200), defId }));
+			await audit(viewer!, "league_award_give", side, { leagueId: lid, label });
 			return { ok: true };
 		},
-		awardDefs: async () => {
-			await member(viewer);
-			const defs = (await sql`select d.*, u.screen_name as creator from league_award_defs d join users u on u.id = d.creator_id order by d.id`) as any[];
-			return { defs: defs.map((d) => ({ id: String(d.id), name: d.name, description: d.description, glyph: d.glyph, creator: d.creator })) };
-		},
 		prizeCreate: async (b) => {
-			await comm(viewer);
 			const name = String(b.name ?? "").trim().slice(0, 120);
 			if (!name) throw new LeagueError("Give the prize a name.");
 			const tournamentId = b.tournamentId ? String(b.tournamentId) : null;
 			const matchId = b.matchId ? String(b.matchId) : null;
 			if (!tournamentId && !matchId) throw new LeagueError("Attach the prize to a tournament or a match.");
+			let lid = lidOf(b);
+			if (tournamentId) { const [t] = await sql`select league_id from league_tournaments where id = ${tournamentId}::bigint`; if (t) lid = String(t.league_id ?? DEFAULT_LEAGUE_ID); }
+			if (matchId) { const m = await getMatch(matchId); lid = lidOfMatch(m); }
+			await comm(viewer, lid);
 			const amount = b.amountCents == null || b.amountCents === "" ? null : Number(b.amountCents);
 			if (amount != null && (!Number.isSafeInteger(amount) || amount <= 0)) throw new LeagueError("An Equicoin prize is a whole number of cents over $0.");
 			const id = newId();
-			await sql`insert into league_prizes (id, tournament_id, match_id, name, description, amount_cents, created_by)
-				values (${id}::bigint, ${tournamentId}::bigint, ${matchId}::bigint, ${name}, ${String(b.description ?? "").slice(0, 500)}, ${amount}, ${viewer!.id}::bigint)`;
-			await audit(viewer!, "league_prize_create", id, { name });
+			await sql`insert into league_prizes (id, league_id, tournament_id, match_id, name, description, amount_cents, created_by)
+				values (${id}::bigint, ${lid}::bigint, ${tournamentId}::bigint, ${matchId}::bigint, ${name}, ${String(b.description ?? "").slice(0, 500)}, ${amount}, ${viewer!.id}::bigint)`;
+			await audit(viewer!, "league_prize_create", id, { leagueId: lid, name });
 			return { id };
 		},
 		prizeAward: async (b) => {
-			await comm(viewer);
+			const [p0] = await sql`select league_id from league_prizes where id = ${String(b.id)}::bigint`;
+			if (!p0) throw new LeagueError("No such prize.");
+			await comm(viewer, String(p0.league_id ?? DEFAULT_LEAGUE_ID));
 			await sql.begin(async (tx) => {
 				const [p] = await tx`select * from league_prizes where id = ${String(b.id)}::bigint for update`;
 				if (!p) throw new LeagueError("No such prize.");
@@ -1050,61 +1567,47 @@ export async function sportsApi(req: Request, viewer: Viewer | null, action: str
 			await audit(viewer!, "league_prize_award", String(b.id), {});
 			return { ok: true };
 		},
-		customBetCreate: async (b) => {
-			await comm(viewer);
-			const m = await getMatch(String(b.matchId));
-			if (m.status === "finished" || m.status === "cancelled") throw new LeagueError("That match is decided — markets close with it.");
-			const question = String(b.question ?? "").trim().slice(0, 140);
-			const labelA = String(b.labelA ?? "").trim().slice(0, 40), labelB = String(b.labelB ?? "").trim().slice(0, 40);
-			if (!question || !labelA || !labelB) throw new LeagueError("Give the market a question and two labelled sides.");
-			const auto = customBetAuto(b.autoKey ? String(b.autoKey) : null);
-			const params: Record<string, number> = {};
-			if (auto?.needs === "margin") params.margin = Number(b.margin);
-			if (auto?.needs === "line") params.line = Number(b.line);
-			if (auto && auto.settle({ games: [[11, 0]], bestOf: 5, winnerSide: "a" }, params) === null && (params.margin !== undefined || params.line !== undefined))
-				throw new LeagueError("That auto-settle rule needs its number.");
+		customBetCreate: async (b) => customBetCreateFn(viewer!, b),
+		customBetSettle: async (b) => customBetSettleFn(viewer!, b),
+		customBetVoid: async (b) => customBetVoidFn(viewer!, b),
+		voteDefCreate: async (b) => {
+			const lid = lidOf(b);
+			await comm(viewer, lid);
+			const title = String(b.title ?? "").trim().slice(0, 60);
+			if (!title) throw new LeagueError("Name the vote.");
+			let key = slugVoteKey(title);
+			for (let n = 2; ; n++) {
+				const [clash] = await sql`select id from league_vote_defs where league_id = ${lid}::bigint and key = ${key}`;
+				if (!clash) break;
+				key = `${slugVoteKey(title).slice(0, 36)}_${n}`;
+			}
 			const id = newId();
-			await sql`insert into league_custom_bets (id, match_id, creator_id, question, label_a, label_b, auto_key, auto_params)
-				values (${id}::bigint, ${m.id}::bigint, ${viewer!.id}::bigint, ${question}, ${labelA}, ${labelB}, ${auto?.key ?? null}, ${JSON.stringify(params)}::text::jsonb)`;
-			return { id };
-		},
-		customBetSettle: async (b) => {
-			await comm(viewer);
-			if (b.option !== "a" && b.option !== "b") throw new LeagueError("Pick the winning side.");
-			await sql.begin(async (tx) => {
-				const [c] = await tx`select * from league_custom_bets where id = ${String(b.id)}::bigint for update`;
-				if (!c || c.status !== "open") throw new LeagueError("That market isn't open.");
-				const [m] = await tx`select status from league_matches where id = ${c.match_id}::bigint`;
-				if (m?.status !== "finished") throw new LeagueError("The match hasn't finished yet.");
-				const bets = (await tx`select * from league_bets where custom_bet_id = ${c.id}::bigint and status = 'open' for update`) as any[];
-				await applyOutcomes(tx, bets, poolPayouts(bets.map((x) => ({ id: String(x.id), side: String(x.side), amount: Number(x.amount_cents) })), b.option));
-				await tx`update league_custom_bets set status = 'settled', winner_option = ${b.option}, settled_at = now() where id = ${c.id}::bigint`;
-			});
-			await audit(viewer!, "league_custom_bet_settle", String(b.id), { option: b.option });
-			return { ok: true };
-		},
-		customBetVoid: async (b) => {
-			await comm(viewer);
-			await sql.begin(async (tx) => {
-				const [c] = await tx`select * from league_custom_bets where id = ${String(b.id)}::bigint for update`;
-				if (!c || c.status !== "open") throw new LeagueError("That market isn't open.");
-				const bets = (await tx`select * from league_bets where custom_bet_id = ${c.id}::bigint and status = 'open' for update`) as any[];
-				await applyOutcomes(tx, bets, refundOutcomes(bets.map((x) => ({ id: String(x.id), side: String(x.side), amount: Number(x.amount_cents) }))));
-				await tx`update league_custom_bets set status = 'void', settled_at = now() where id = ${c.id}::bigint`;
-			});
-			await audit(viewer!, "league_custom_bet_void", String(b.id), {});
-			return { ok: true };
+			await sql`insert into league_vote_defs (id, league_id, key, title, creator_id) values (${id}::bigint, ${lid}::bigint, ${key}, ${title}, ${viewer!.id}::bigint)`;
+			await audit(viewer!, "league_vote_def_create", id, { leagueId: lid, title });
+			return { id, key };
 		},
 		voteOpen: async (b) => {
-			await comm(viewer);
-			if (b.award !== "mvp" && b.award !== "trash_talk") throw new LeagueError("Awards to vote on: mvp, trash_talk.");
+			const lid = lidOf(b);
+			await comm(viewer, lid);
+			let def: any = null;
+			if (b.defId) {
+				const [d] = await sql`select * from league_vote_defs where league_id = ${lid}::bigint and id = ${String(b.defId)}::bigint`;
+				def = d;
+			} else if (b.award) {
+				const [d] = await sql`select * from league_vote_defs where league_id = ${lid}::bigint and key = ${String(b.award)}`;
+				def = d;
+			}
+			if (!def) throw new LeagueError("No such vote type in this league.");
 			const id = newId();
-			await sql`insert into league_vote_windows (id, award, tournament_id, opened_by)
-				values (${id}::bigint, ${b.award}, ${b.tournamentId ? String(b.tournamentId) : null}::bigint, ${viewer!.id}::bigint)`;
+			await sql`insert into league_vote_windows (id, league_id, award, def_id, tournament_id, opened_by)
+				values (${id}::bigint, ${lid}::bigint, ${def.key}, ${def.id}::bigint, ${b.tournamentId ? String(b.tournamentId) : null}::bigint, ${viewer!.id}::bigint)`;
 			return { id };
 		},
 		voteClose: async (b) => {
-			await comm(viewer);
+			const [w0] = await sql`select league_id from league_vote_windows where id = ${String(b.id)}::bigint`;
+			if (!w0) throw new LeagueError("That vote isn't open.");
+			const lid = String(w0.league_id ?? DEFAULT_LEAGUE_ID);
+			await comm(viewer, lid);
 			let winner: string | null = null;
 			await sql.begin(async (tx) => {
 				const [w] = await tx`select * from league_vote_windows where id = ${String(b.id)}::bigint for update`;
@@ -1114,7 +1617,10 @@ export async function sportsApi(req: Request, viewer: Viewer | null, action: str
 				rows.sort((x, y) => y.n - x.n || String(x.first).localeCompare(String(y.first)) || String(x.choice_side).localeCompare(String(y.choice_side)));
 				winner = rows[0]?.choice_side ?? null;
 				await tx`update league_vote_windows set status = 'closed', closed_at = now() where id = ${w.id}::bigint`;
-				if (winner) await giveAwardTx(tx, viewer!, { sideKey: winner, label: w.award === "mvp" ? "MVP" : "Best Trash Talk", tournamentId: w.tournament_id ? String(w.tournament_id) : null, note: "Voted by the league" });
+				if (winner) {
+					const [def] = await tx`select title from league_vote_defs where id = ${w.def_id}::bigint`;
+					await giveAwardTx(tx, viewer!, { leagueId: lid, sideKey: winner, label: def?.title ?? w.award, defId: w.def_id ? String(w.def_id) : null, tournamentId: w.tournament_id ? String(w.tournament_id) : null, note: "Voted by the league" });
+				}
 			});
 			await audit(viewer!, "league_vote_close", String(b.id), { winner });
 			return { ok: true, winner };
@@ -1122,11 +1628,120 @@ export async function sportsApi(req: Request, viewer: Viewer | null, action: str
 	});
 }
 
+
 export async function bettingApi(req: Request, viewer: Viewer | null, action: string): Promise<Response> {
 	return dispatch(req, viewer, action, {
-		data: async () => { await member(viewer); return bettingData(viewer!); },
+		leagues: async () => bettingLeagues(viewer!),
+		data: async (b) => bettingData(viewer!, lidOf(b)),
 		placeBet: async (b) => placeBet(viewer!, b),
+		// ---- the league controls tab: commissioners of that league only
+		controls: async (b) => {
+			const lid = lidOf(b);
+			await comm(viewer, lid);
+			return controlsData(viewer!, lid);
+		},
+		customBetCreate: async (b) => customBetCreateFn(viewer!, b),
+		customBetSettle: async (b) => customBetSettleFn(viewer!, b),
+		customBetVoid: async (b) => customBetVoidFn(viewer!, b),
+		marketClose: async (b) => {
+			const m = await getMatch(String(b.matchId));
+			await comm(viewer, lidOfMatch(m));
+			if (b.marketKey) {
+				const key = marketKeyCheck(b.marketKey);
+				await sql`insert into league_market_closures (match_id, market_key, closed_by) values (${m.id}::bigint, ${key}, ${viewer!.id}::bigint) on conflict do nothing`;
+			} else {
+				await sql`update league_matches set betting_closed = true where id = ${m.id}::bigint`;
+			}
+			await audit(viewer!, "league_market_close", String(m.id), { marketKey: b.marketKey ?? "all" });
+			return { ok: true };
+		},
+		marketOpen: async (b) => {
+			const m = await getMatch(String(b.matchId));
+			await comm(viewer, lidOfMatch(m));
+			if (b.marketKey) {
+				const key = marketKeyCheck(b.marketKey);
+				await sql`delete from league_market_closures where match_id = ${m.id}::bigint and market_key = ${key}`;
+			} else {
+				await sql`update league_matches set betting_closed = false where id = ${m.id}::bigint`;
+			}
+			await audit(viewer!, "league_market_open", String(m.id), { marketKey: b.marketKey ?? "all" });
+			return { ok: true };
+		},
+		marketVoid: async (b) => {
+			const m = await getMatch(String(b.matchId));
+			await comm(viewer, lidOfMatch(m));
+			const key = marketKeyCheck(b.marketKey);
+			await sql.begin(async (tx) => {
+				const [fresh] = await tx`select * from league_matches where id = ${m.id}::bigint for update`;
+				if (key.startsWith("custom:")) {
+					const [c] = await tx`select * from league_custom_bets where id = ${key.slice(7)}::bigint and match_id = ${fresh.id}::bigint for update`;
+					if (!c || c.status !== "open") throw new LeagueError("That market isn't open.");
+					await voidCustomBetTx(tx, c);
+					return;
+				}
+				if (fresh.status === "finished") throw new LeagueError("That market has already settled.");
+				const bets = (await tx`select * from league_bets where match_id = ${fresh.id}::bigint and status = 'open' for update`) as any[];
+				const mine = bets.filter((x) => marketKeyOf(x) === key);
+				await applyOutcomes(tx, mine, refundOutcomes(mine.map((x) => ({ id: String(x.id), side: String(x.side), amount: Number(x.amount_cents) }))));
+				await tx`insert into league_market_closures (match_id, market_key, closed_by) values (${fresh.id}::bigint, ${key}, ${viewer!.id}::bigint) on conflict do nothing`;
+			});
+			await audit(viewer!, "league_market_void", String(m.id), { marketKey: key });
+			return { ok: true };
+		},
 	});
+}
+
+const marketKeyCheck = (k: unknown): string => {
+	const key = String(k ?? "");
+	if (key === "winner" || /^prop:[a-z0-9_]+$/.test(key) || /^custom:\d{1,19}$/.test(key)) return key;
+	throw new LeagueError("Say which market: the winner pool, a prop, or a league market.");
+};
+
+// ------------------------------------------------------ award pictures
+
+// The same sniff + cap as the instance branding uploads (branding.ts):
+// PNG/JPEG/WebP magic bytes, raster only, 2 MB.
+const IMAGE_TYPES: [string, number[]][] = [
+	["image/png", [0x89, 0x50, 0x4e, 0x47]],
+	["image/jpeg", [0xff, 0xd8, 0xff]],
+	["image/webp", [0x52, 0x49, 0x46, 0x46]],
+];
+const sniffImage = (b: Uint8Array) => IMAGE_TYPES.find(([, magic]) => magic.every((m, i) => b[i] === m))?.[0];
+
+// Raw-body upload for one award definition's picture (the JSON API
+// can't carry a file). Commissioner of the definition's league only.
+export async function leagueAwardUpload(req: Request, viewer: Viewer | null, defIdRaw: string): Promise<Response> {
+	if (req.method !== "POST") return Response.json({ error: "Use POST." }, { status: 405 });
+	if (!viewer) return Response.json({ error: "Sign in first." }, { status: 403 });
+	if (req.headers.get("x-csrf-token") !== viewer.csrf) return Response.json({ error: "Missing csrf token." }, { status: 403 });
+	try {
+		if (!idOk(defIdRaw)) throw new LeagueError("No such award.");
+		const [def] = await sql`select * from league_award_defs where id = ${defIdRaw}::bigint`;
+		if (!def) throw new LeagueError("No such award.");
+		await needCommissioner(viewer, String(def.league_id ?? DEFAULT_LEAGUE_ID));
+		const data = new Uint8Array(await req.arrayBuffer());
+		if (!data.length) throw new LeagueError("Pick an image first.");
+		if (data.length > 2 * 1024 * 1024) throw new LeagueError("Images are up to 2 MB.");
+		const type = sniffImage(data);
+		if (!type) throw new LeagueError("Use a PNG, JPEG or WebP image.");
+		await sql`update league_award_defs set image_mime = ${type}, image_data = ${Buffer.from(data)} where id = ${def.id}::bigint`;
+		await audit(viewer, "league_award_image", String(def.id), {});
+		return Response.json({ ok: true, image: awardImagePath(String(def.id)) });
+	} catch (e) {
+		if (e instanceof LeagueError || e instanceof MoneyError) return Response.json({ error: e.message }, { status: 400 });
+		throw e;
+	}
+}
+
+// The picture itself, served at /public/league-award/<defId> by an exact
+// route in server.ts above the public-folder handler (the godmode-badge
+// lesson: the folder handler rejects extensionless names). Definition
+// ids are snowflakes; the image is the league's public trophy art.
+export async function leagueAwardImage(defId: string): Promise<{ body: Uint8Array; type: string } | null> {
+	if (!idOk(defId)) return null;
+	const [def] = await sql`select image_mime, image_data from league_award_defs where id = ${defId}::bigint`;
+	if (!def?.image_data) return null;
+	return { body: def.image_data as Uint8Array, type: def.image_mime ?? "application/octet-stream" };
 }
 
 // -------------------------------------------------------------- pages
@@ -1139,9 +1754,11 @@ export async function leaguePage(req: Request, viewer: Viewer | null, file: stri
 		`<!doctype html><meta charset="utf-8"><title>${title} · ${name}</title><body style="margin:0;background:#000;color:#e7e9ea;font:16px/1.5 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh"><main style="width:min(420px,92vw)"><h1 style="font-size:24px">${title}</h1>${inner}</main>`,
 		{ headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } },
 	);
-	if (!viewer) return shell(`<p>Sign in to see the league.</p><p><a style="color:#1d9bf0" href="/i/flow/login">Sign in</a></p>`);
-	const access = await leagueAccess(viewer);
-	if (!access.allowed) return shell(`<p>🏓 This league is private. If you're family, ask the commissioner to add your account to the league list.</p>`);
+	if (!viewer) return shell(`<p>Sign in to see the leagues.</p><p><a style="color:#1d9bf0" href="/i/flow/login">Sign in</a></p>`);
+	// The pages carry no league data themselves: the Sports directory is
+	// public to the instance, and every API action re-checks the league
+	// it touches — a private league's data never reaches a non-member,
+	// and its pages answer with a data-free error.
 	const html = (await Bun.file(new URL(`./${file}`, import.meta.url)).text()).replaceAll("{{instance}}", () => name);
 	return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }

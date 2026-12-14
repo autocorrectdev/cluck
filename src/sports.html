@@ -10,12 +10,15 @@
 	* { box-sizing: border-box; }
 	body { margin: 0; background: var(--bg); color: var(--text); font: 15px system-ui, -apple-system, "Segoe UI", sans-serif; }
 	a { color: var(--blue); text-decoration: none; }
-	main { width: min(760px, 94vw); margin: 0 auto; padding: 28px 0 64px; }
+	main { width: min(860px, 94vw); margin: 0 auto; padding: 18px 0 64px; }
 	h1 { font-size: 28px; margin: 0 0 6px; }
 	h2 { font-size: 19px; margin: 28px 0 10px; }
 	h3 { font-size: 16px; margin: 18px 0 8px; }
 	.dim { color: var(--dim); }
 	.small { font-size: 13px; }
+	.hd { display: flex; gap: 14px; align-items: center; padding: 10px 0 14px; border-bottom: 1px solid var(--line); margin-bottom: 18px; flex-wrap: wrap; }
+	.hd .home { font-weight: 800; color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 6px 16px; }
+	.hd .sp { flex: 1; }
 	.box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 12px; }
 	.btn { padding: 8px 18px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--text); font: inherit; font-weight: 700; cursor: pointer; white-space: nowrap; }
 	.btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
@@ -23,6 +26,8 @@
 	.btn.big { font-size: 28px; padding: 18px 10px; width: 100%; border-radius: 12px; }
 	.btn:disabled { opacity: .5; cursor: default; }
 	input, textarea, select { padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; width: 100%; }
+	input[type="color"] { padding: 2px; height: 40px; }
+	input[type="checkbox"] { width: auto; }
 	.field { display: grid; gap: 4px; margin-bottom: 12px; }
 	.field label { color: var(--dim); font-size: 13px; }
 	.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -32,13 +37,38 @@
 	th { color: var(--dim); font-size: 13px; font-weight: 600; }
 	.pill { display: inline-block; padding: 1px 9px; border-radius: 999px; border: 1px solid var(--gold); color: var(--gold); font-size: 12px; font-weight: 700; }
 	.pill.live { border-color: var(--red); color: var(--red); }
+	.pill.pub { border-color: var(--green); color: var(--green); }
+	.pill.priv { border-color: var(--dim); color: var(--dim); }
 	.formdot { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 11px; font-weight: 800; margin-right: 2px; }
 	.w { background: var(--green); color: #000; } .l { background: var(--red); color: #fff; }
 	.scorebug { background: linear-gradient(90deg, #3a2b00, #16181c); border: 1px solid var(--gold); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
 	.bigscore { font-size: 34px; font-weight: 800; }
 	#toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 18px; display: none; z-index: 9; }
 	.err { color: var(--red); }
-	.tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+	/* tab bar, admin-console style: pill buttons, the active one filled */
+	.tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0 18px; }
+	.tabs .btn.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+	/* the score/bet strip pinned to the top of the league pages */
+	.strip { display: flex; gap: 10px; overflow-x: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); margin-bottom: 14px; }
+	.strip .cell { min-width: 210px; border-left: 4px solid var(--dim); padding-left: 10px; }
+	.strip .cell.live { border-left-color: var(--red); }
+	/* face-off avatars on game rows */
+	.av { width: 22px; height: 22px; border-radius: 50%; vertical-align: -6px; margin-right: 2px; object-fit: cover; background: var(--line); }
+	.av.lg { width: 34px; height: 34px; vertical-align: -10px; }
+	.side { border-left: 4px solid var(--sc, var(--line)); padding-left: 8px; }
+	.cdot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: -1px; margin-right: 4px; }
+	/* Kalshi-style market cards */
+	.mkt { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+	.mkt .q { font-weight: 700; font-size: 16px; }
+	.mkt .head { font-size: 30px; font-weight: 800; }
+	.mkt .srow { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+	.mkt .srow .lab { flex: 1; }
+	.mkt .bar { height: 6px; border-radius: 3px; background: var(--line); flex: 2; overflow: hidden; }
+	.mkt .bar i { display: block; height: 100%; background: var(--blue); }
+	.mkt .pct { font-weight: 800; min-width: 44px; text-align: right; }
+	.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+	.lcard { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+	.awimg { width: 40px; height: 40px; border-radius: 8px; object-fit: cover; vertical-align: -12px; margin-right: 6px; }
 </style>
 </head>
 <body>
@@ -49,7 +79,7 @@ const csrf = (document.cookie.match(/(?:^|; )ct0=([^;]+)/) || [])[1] || "";
 const $ = (s, r) => (r || document).querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const fmt = (n) => Number(n || 0).toLocaleString("en-US");
-const usd = (c) => { const n = Number(c || 0); return "$" + Math.floor(Math.abs(n) / 100).toLocaleString("en-US") + "." + String(Math.abs(n) % 100).padStart(2, "0"); };
+const usd = (c) => { const n = Number(c || 0); return (n < 0 ? "-$" : "$") + Math.floor(Math.abs(n) / 100).toLocaleString("en-US") + "." + String(Math.abs(n) % 100).padStart(2, "0"); };
 const when = (d) => d ? new Date(d).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "TBD";
 const form = (f) => (f || []).map((x) => '<span class="formdot ' + (x === "W" ? "w" : "l") + '">' + x + "</span>").join("");
 async function api(action, body) {
@@ -58,164 +88,442 @@ async function api(action, body) {
 	if (!r.ok) throw new Error(out.error || "Something went wrong.");
 	return out;
 }
+async function betApi(action, body) {
+	const r = await fetch("/betting/api/" + action, { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf }, body: JSON.stringify(body || {}) });
+	const out = await r.json().catch(() => ({}));
+	if (!r.ok) throw new Error(out.error || "Something went wrong.");
+	return out;
+}
 function toast(msg, bad) { const t = $("#toast"); t.textContent = msg; t.style.display = "block"; t.style.color = bad ? "var(--red)" : "var(--text)"; clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = "none"), 3200); }
 async function act(fn, ok) { try { const out = await fn(); if (ok) toast(ok); return out; } catch (e) { toast(e.message, true); throw e; } }
-const sideLabel = (s) => esc(s.label) + (s.handicap ? ' <span class="pill">+' + s.handicap + ' head start</span>' : "");
-const matchLine = (m) => '<a href="/sports/match/' + m.id + '">' + sideLabel(m.a) + " vs " + sideLabel(m.b) + "</a>" +
+const headerBar = (here) => '<div class="hd"><a class="home" href="/home">← Home</a><a href="/sports"' + (here === "sports" ? ' style="font-weight:800;color:var(--text)"' : "") + '>Sports</a><a href="/betting"' + (here === "betting" ? ' style="font-weight:800;color:var(--text)"' : "") + '>Betting</a><span class="sp"></span><span class="dim small">{{instance}}</span></div>';
+const avs = (players, lg) => players.map((p) => (p.avatar_url ? '<img class="av' + (lg ? " lg" : "") + '" src="' + esc(p.avatar_url) + '" alt="">' : "")).join("");
+const sideLabel = (s) => avs(s.players) + esc(s.label) + (s.handicap ? ' <span class="pill">+' + s.handicap + " head start</span>" : "");
+const sideSpan = (s) => '<span class="side" style="--sc:' + esc(s.players[0] ? s.players[0].color : "#2f3336") + '">' + sideLabel(s) + "</span>";
+const matchLine = (m) => '<a href="/sports/match/' + m.id + '">' + sideSpan(m.a) + " vs " + sideSpan(m.b) + "</a>" +
 	(m.status === "live" ? ' <span class="pill live">LIVE ' + (m.live ? m.live.a + "–" + m.live.b : "") + "</span>" : "") +
 	(m.status === "finished" ? ' <span class="dim small">— ' + m.games.map((g) => g[0] + "–" + g[1]).join(", ") + "</span>" : "") +
 	(m.status === "scheduled" ? ' <span class="dim small">· ' + when(m.scheduledAt) + "</span>" : "");
+function stripHtml(strip) {
+	if (!strip || (!strip.live.length && !strip.upcoming.length && !strip.biggestPool)) return "";
+	let h = '<div class="strip">';
+	for (const m of strip.live) h += '<div class="cell live"><span class="pill live">LIVE</span> <a href="/sports/match/' + m.id + '"><b>' + esc(m.a.label) + " " + m.live.a + " — " + m.live.b + " " + esc(m.b.label) + "</b></a></div>";
+	for (const m of strip.upcoming) h += '<div class="cell"><span class="dim small">' + when(m.scheduledAt) + '</span> <a href="/sports/match/' + m.id + '">' + esc(m.a.label) + " vs " + esc(m.b.label) + "</a></div>";
+	if (strip.biggestPool) h += '<div class="cell"><span class="dim small">Biggest pool</span> <a href="/sports/match/' + strip.biggestPool.matchId + '">' + esc(strip.biggestPool.aLabel) + " vs " + esc(strip.biggestPool.bLabel) + "</a> <b>" + usd(strip.biggestPool.total) + "</b></div>";
+	return h + "</div>";
+}
+// one Kalshi-style market card: the question, the leading side's implied
+// percentage as the headline, both sides priced as percentages with
+// bars, and the pool as volume. Bet inputs only when the market is open
+// and the viewer may wager.
+function marketCard(o) {
+	const per = o.pool.per;
+	const lead = per.reduce((best, p) => (p.pct != null && (best == null || p.pct > best.pct) ? p : best), null);
+	let h = '<div class="mkt"><div class="row"><span class="q" style="flex:1">' + esc(o.title) + "</span>" +
+		(o.state ? '<span class="pill">' + esc(o.state) + "</span>" : "") +
+		(o.open ? "" : ' <span class="pill priv">betting closed</span>') + "</div>" +
+		'<div class="row"><span class="head">' + (lead && lead.pct != null ? lead.pct + "%" : "—") + '</span><span class="dim">' + (lead ? esc(o.sideLabel(lead.side)) : "") + (o.pool.seeded ? ' · opening line' : "") + '</span><span class="sp" style="flex:1"></span><span class="dim small">' + usd(o.pool.total) + " vol.</span></div>";
+	for (const p of per) {
+		h += '<div class="srow"><span class="lab">' + esc(o.sideLabel(p.side)) + '</span><span class="bar"><i style="width:' + (p.pct ?? 0) + '%"></i></span><span class="pct">' + (p.pct != null ? p.pct + "%" : "—") + "</span>" +
+			(o.open && o.canBet ? '<input style="width:84px" type="number" min="1" placeholder="$" id="' + o.inputId(p.side) + '"><button class="btn" data-bet="' + o.betData(p.side) + '">Bet</button>' : "") + "</div>";
+	}
+	if (o.open && !o.canBet && o.joinNote) h += '<p class="dim small" style="margin-bottom:0">' + esc(o.joinNote) + "</p>";
+	return h + "</div>";
+}
+function bindBets(root, rerender) {
+	root.querySelectorAll("[data-bet]").forEach((b) => b.onclick = async () => {
+		const [kind, extra, side, inputId] = b.dataset.bet.split("|");
+		const input = document.getElementById(inputId);
+		const cents = Math.round(Number(input && input.value) * 100);
+		if (!cents) return toast("Enter an amount first.", true);
+		const body = { matchId: b.dataset.match, amountCents: cents };
+		if (kind === "winner") body.side = side;
+		if (kind === "prop") { body.propKey = extra; body.option = side; }
+		if (kind === "custom") { body.customBetId = extra; body.option = side; }
+		try { await betApi("placeBet", body); toast("Bet placed."); rerender(); } catch (e) { toast(e.message, true); }
+	});
+}
+function poolsCards(d, m, canBet, joinNote) {
+	const slug = (s) => String(s).replace(/[^A-Za-z0-9]/g, "");
+	let h = "";
+	const mk = (title, pool, sides, kind, extra, open, state) => marketCard({
+		title, pool, open, state, canBet,
+		sideLabel: (side) => (sides.find((s) => s.side === side) || {}).label || side,
+		inputId: (side) => "bet-" + m.id + "-" + kind + "-" + slug(extra) + "-" + slug(side),
+		betData: (side) => kind + "|" + extra + "|" + side + "|" + "bet-" + m.id + "-" + kind + "-" + slug(extra) + "-" + slug(side),
+		joinNote,
+	});
+	h += mk("Will " + m.a.label + " beat " + m.b.label + "?", d.pools.winner, [{ side: m.a.key, label: m.a.label }, { side: m.b.key, label: m.b.label }], "winner", "w", d.pools.winner.open, m.status === "finished" ? "settled" : m.status === "live" ? "live" : "open");
+	for (const p of d.pools.props) h += mk("Prop: " + p.label, p.pool, p.options.map((x) => ({ side: x, label: x })), "prop", p.key, p.open, "");
+	for (const c of d.pools.customs) h += mk(c.question, c.pool, [{ side: "a", label: c.labelA }, { side: "b", label: c.labelB }], "custom", c.id, c.open, c.status !== "open" ? c.status : "");
+	// bet buttons carry the match id on the element itself
+	return h.replaceAll('data-bet="', 'data-match="' + m.id + '" data-bet="');
+}
 
-async function renderDashboard() {
-	const d = await api("data");
+// ------------------------------------------------------------- directory
+
+async function renderDirectory() {
+	const d = await api("directory");
 	const main = $("#main");
+	let h = headerBar("sports") + "<h1>🏆 Sports</h1>" +
+		'<p class="dim">Every league on {{instance}}. Public leagues are open to browse — games, tournaments, standings and player stats. Private leagues only show for their own people.</p>';
+	const mine = d.leagues.filter((l) => l.access.member || l.access.commissioner);
+	if (mine.length) h += "<h2>Your leagues</h2>" + leagueCards(mine);
+	const bySport = new Map();
+	for (const l of d.leagues) {
+		const k = l.sport.name;
+		if (!bySport.has(k)) bySport.set(k, []);
+		bySport.get(k).push(l);
+	}
+	for (const [sport, leagues] of bySport) {
+		h += "<h2>" + esc(leagues[0].sport.emoji) + " " + esc(sport) + "</h2>" + leagueCards(leagues);
+	}
+	if (!d.leagues.length) h += '<p class="dim">No leagues yet.</p>';
+	if (d.canCreate) h += '<div class="box"><h3 style="margin-top:0">New league (admins)</h3>' +
+		'<div class="grid2"><div class="field"><label>League name</label><input id="nl-name" placeholder="League 1"></div>' +
+		'<div class="field"><label>Sport (preset or your own)</label><input id="nl-sport" placeholder="Ping Pong" list="sportlist"><datalist id="sportlist"><option value="Ping Pong"></option></datalist></div></div>' +
+		'<button class="btn primary" id="nl-create">Create league</button><p class="dim small">New leagues start public; the league\'s operators can make theirs private in its settings.</p></div>';
+	main.innerHTML = h;
+	const c = $("#nl-create");
+	if (c) c.onclick = async () => {
+		const out = await act(() => api("createLeague", { name: $("#nl-name").value, sport: $("#nl-sport").value }), "League created.");
+		if (out) location.assign("/sports/league/" + out.id);
+	};
+}
+function leagueCards(leagues) {
+	return '<div class="cards">' + leagues.map((l) => '<div class="lcard"><div class="row"><b style="flex:1">' + esc(l.sport.emoji) + " " + esc(l.name) + "</b>" +
+		(l.isPublic ? '<span class="pill pub">Public</span>' : '<span class="pill priv">Private</span>') + "</div>" +
+		(l.bio ? '<p class="small">' + esc(l.bio.length > 160 ? l.bio.slice(0, 160) + "…" : l.bio) + "</p>" : "") +
+		'<p class="dim small">' + esc(l.sport.name) + " · " + l.players + " players · " + l.matchesPlayed + " games played" + (l.liveNow ? ' · <span class="pill live">' + l.liveNow + " live</span>" : "") + "</p>" +
+		(l.latestTournament ? '<p class="small">Latest: ' + esc(l.latestTournament.name) + (l.latestTournament.champion ? " — 🏆 " + esc(l.latestTournament.champion) : "") + "</p>" : "") +
+		(l.access.commissioner ? '<span class="pill">You run this league</span> ' : l.access.isPlayer ? '<span class="pill">You play here</span> ' : l.access.member ? '<span class="pill">You\'re a member</span> ' : "") +
+		'<p style="margin-bottom:0"><a href="/sports/league/' + l.id + '">Open league →</a></p></div>').join("") + "</div>";
+}
+
+// ------------------------------------------------------------ league view
+
+const LEAGUE_TABS = [["dashboard", "Dashboard"], ["matches", "Matches"], ["players", "Players"], ["tournaments", "Tournaments"], ["awards", "Awards & Prizes"], ["votes", "Votes"], ["betting", "Betting"], ["settings", "League settings"]];
+let leagueState = null;
+
+async function renderLeague(lid) {
+	const d = await api("data", { leagueId: lid });
+	leagueState = { lid, d };
+	const main = $("#main");
+	const L = d.league;
+	const tabs = LEAGUE_TABS.filter(([k]) => k !== "settings" || d.access.commissioner);
+	let h = headerBar("sports") +
+		'<p><a href="/sports">← All leagues</a></p>' +
+		"<h1>" + esc(L.sport.emoji) + " " + esc(L.name) + "</h1>" +
+		'<p class="dim">' + esc(L.sport.name) + " league " + (L.isPublic ? '<span class="pill pub">Public</span>' : '<span class="pill priv">Private</span>') +
+		(d.access.member ? " · Balance: " + usd(d.balance) : "") + ' · <a href="/betting?league=' + lid + '">Betting tab →</a></p>' +
+		(L.bio ? '<div class="box">' + esc(L.bio) + "</div>" : "") +
+		stripHtml(d.strip) +
+		'<div class="tabs">' + tabs.map(([k, label]) => '<button class="btn" data-tab="' + k + '">' + label + "</button>").join("") + "</div>" +
+		'<div id="tabbody"></div>';
+	main.innerHTML = h;
+	document.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { location.hash = b.dataset.tab; });
+	window.addEventListener("hashchange", showLeagueTab);
+	showLeagueTab();
+	if (d.live.length) setTimeout(() => { if (location.pathname === "/sports/league/" + lid) renderLeague(lid).catch(() => {}); }, 15000);
+}
+function showLeagueTab() {
+	if (!leagueState) return;
+	const { d } = leagueState;
+	const tabs = LEAGUE_TABS.filter(([k]) => k !== "settings" || d.access.commissioner);
+	let tab = (location.hash || "#dashboard").slice(1);
+	if (!tabs.some(([k]) => k === tab)) tab = "dashboard";
+	document.querySelectorAll("[data-tab]").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+	const body = $("#tabbody");
+	if (tab === "dashboard") body.innerHTML = tabDashboard(d);
+	else if (tab === "matches") body.innerHTML = tabMatches(d);
+	else if (tab === "players") body.innerHTML = tabPlayers(d);
+	else if (tab === "tournaments") body.innerHTML = tabTournaments(d);
+	else if (tab === "awards") body.innerHTML = tabAwards(d);
+	else if (tab === "votes") body.innerHTML = tabVotes(d);
+	else if (tab === "betting") body.innerHTML = tabBetting(d);
+	else if (tab === "settings") body.innerHTML = tabSettings(d);
+	bindLeagueTab(tab, d);
+	bindBets(body, () => renderLeague(leagueState.lid));
+}
+const playerLink = (lid, p) => "/sports/league/" + lid + "/player/" + encodeURIComponent(p.screen_name);
+function tabDashboard(d) {
+	const lid = leagueState.lid;
 	const me = d.players.find((p) => p.key === d.viewer.id);
-	let h = "<h1>🏓 " + esc(d.name) + "</h1>" +
-		'<p class="dim">The family league. <a href="/betting">Betting →</a> · Balance: ' + usd(d.balance) + "</p>";
+	let h = "";
 	if (d.live.length) h += d.live.map((m) => '<div class="scorebug"><span class="pill live">LIVE</span> <a href="/sports/match/' + m.id + '"><b>' + sideLabel(m.a) + " " + m.live.a + " — " + m.live.b + " " + sideLabel(m.b) + '</b></a><div class="dim small">Games: ' + (m.games.map((g) => g[0] + "–" + g[1]).join(", ") || "first game") + "</div></div>").join("");
 	if (me) h += '<div class="box"><h2 style="margin-top:0">Your dashboard</h2>' +
-		"<p><b>" + esc(me.nickname || me.name) + '</b> · ' + me.won + "W – " + me.lost + 'L · Ladder #' + (me.ladderPos ?? "—") + " · Streak " + (me.streak > 0 ? "W" + me.streak : me.streak < 0 ? "L" + -me.streak : "—") + "</p>" +
-		"<p>" + form(me.form) + '</p><p><a href="/sports/player/' + esc(d.viewer.screen_name) + '">Full profile →</a></p>' +
+		"<p><b>" + esc(me.nickname || me.name) + "</b> · " + me.won + "W – " + me.lost + 'L · Ladder #' + (me.ladderPos ?? "—") + " · Streak " + (me.streak > 0 ? "W" + me.streak : me.streak < 0 ? "L" + -me.streak : "—") + "</p>" +
+		"<p>" + form(me.form) + '</p><p><a href="' + playerLink(lid, me) + '">Full profile →</a></p></div>';
+	h += standingsHtml(d);
+	h += "<h2>Ladder</h2><p>" + d.ladder.map((s, i) => (i + 1) + ". " + '<a href="' + playerLink(lid, s) + '">' + esc(s.nickname || s.name) + "</a>").join(" &nbsp;·&nbsp; ") + "</p>";
+	if (d.teams.length) h += "<h2>Doubles teams</h2><table><tr><th>Team</th><th>W</th><th>L</th><th>Games</th><th>Form</th></tr>" +
+		d.teams.map((t) => "<tr><td>" + t.players.map((p) => avs([p]) + esc(p.nickname || p.screen_name)).join(" & ") + "</td><td>" + t.won + "</td><td>" + t.lost + "</td><td>" + t.gamesWon + "–" + t.gamesLost + "</td><td>" + form(t.form) + "</td></tr>").join("") + "</table>";
+	h += "<h2>Recent results</h2>" + (d.recent.length ? d.recent.map((m) => '<div class="box">' + matchLine(m) + "</div>").join("") : '<p class="dim">No results yet.</p>');
+	if (d.biggestBets) h += biggestBetsHtml(d.biggestBets);
+	return h;
+}
+function standingsHtml(d) {
+	const lid = leagueState.lid;
+	return "<h2>Standings</h2><table><tr><th>#</th><th>Player</th><th>W</th><th>L</th><th>Win%</th><th>Games</th><th>Pts +/−</th><th>Streak</th><th>Form</th></tr>" +
+		d.standings.map((s, i) => "<tr><td>" + (i + 1) + '</td><td><span class="cdot" style="background:' + esc(s.color) + '"></span><a href="' + playerLink(lid, s) + '">' + avs([s]) + esc(s.nickname || s.name) + '</a> <span class="dim small">@' + esc(s.screen_name) + "</span></td><td>" + s.won + "</td><td>" + s.lost + "</td><td>" + s.winPct + "%</td><td>" + s.gamesWon + "–" + s.gamesLost + "</td><td>" + (s.pointsFor - s.pointsAgainst) + "</td><td>" + (s.streak > 0 ? "W" + s.streak : s.streak < 0 ? "L" + -s.streak : "—") + "</td><td>" + form(s.form) + "</td></tr>").join("") + "</table>";
+}
+function biggestBetsHtml(bets) {
+	if (!bets.length) return "";
+	return "<h2>Biggest bets</h2><table><tr><th>Bettor</th><th>Market</th><th>On</th><th>Amount</th><th>Status</th></tr>" +
+		bets.map((b) => "<tr><td>@" + esc(b.bettor) + "</td><td>" + esc(b.market) + ' <span class="dim small">' + esc(b.matchLabel) + '</span></td><td>' + esc(b.sideLabel) + "</td><td>" + usd(b.amount) + "</td><td>" + esc(b.status) + "</td></tr>").join("") + "</table>";
+}
+function tabMatches(d) {
+	let h = "<h2>Upcoming</h2>" + (d.upcoming.length ? d.upcoming.map((m) => '<div class="box">' + matchLine(m) + "</div>").join("") : '<p class="dim">Nothing scheduled.</p>');
+	h += "<h2>Recent results</h2>" + (d.recent.length ? d.recent.map((m) => '<div class="box">' + matchLine(m) + "</div>").join("") : '<p class="dim">No results yet.</p>');
+	if (d.access.commissioner) h += '<div class="box"><h3 style="margin-top:0">New match</h3>' +
+		'<div class="grid2"><div class="field"><label>Side A (@handle, or two for doubles)</label><input id="m-a" placeholder="@dad"></div><div class="field"><label>Side B</label><input id="m-b" placeholder="@mom"></div></div>' +
+		'<div class="grid2"><div class="field"><label>Kind</label><select id="m-kind"><option value="singles">Singles</option><option value="doubles">Doubles (comma-separate pairs)</option></select></div><div class="field"><label>When (optional)</label><input id="m-when" type="datetime-local"></div></div>' +
+		'<div class="grid2"><div class="field"><label>Best of</label><select id="m-bo">' + [1, 3, 5, 7, 9].map((n) => "<option" + (n === d.sport.bestOf ? " selected" : "") + ">" + n + "</option>").join("") + '</select></div><div class="field"><label>Games to</label><select id="m-ptw">' + [11, 15, 21].map((n) => "<option" + (n === d.sport.pointsToWin ? " selected" : "") + ">" + n + "</option>").join("") + "</select></div></div>" +
+		'<button class="btn primary" id="m-create">Create match</button></div>';
+	return h;
+}
+function tabPlayers(d) {
+	const lid = leagueState.lid;
+	const me = d.players.find((p) => p.key === d.viewer.id);
+	let h = standingsHtml(d);
+	if (me) h += '<div class="box"><h3 style="margin-top:0">Your player profile</h3>' +
 		'<div class="grid2"><div class="field"><label>Nickname</label><input id="pf-nick" maxlength="30" value="' + esc(me.nickname) + '"></div>' +
 		'<div class="field"><label>Play style</label><input id="pf-style" maxlength="140" value="' + esc(me.style || "") + '"></div></div>' +
+		'<div class="field"><label>Your color (scorekeeper buttons, score bug, match cards)</label><input id="pf-color" type="color" value="' + esc(me.color) + '"></div>' +
 		'<button class="btn" id="pf-save">Save profile</button></div>';
-	h += "<h2>Standings</h2><table><tr><th>#</th><th>Player</th><th>W</th><th>L</th><th>Win%</th><th>Games</th><th>Streak</th><th>Form</th></tr>" +
-		d.standings.map((s, i) => "<tr><td>" + (i + 1) + '</td><td><a href="/sports/player/' + esc(s.screen_name) + '">' + esc(s.nickname || s.name) + '</a> <span class="dim small">@' + esc(s.screen_name) + "</span></td><td>" + s.won + "</td><td>" + s.lost + "</td><td>" + s.winPct + "%</td><td>" + s.gamesWon + "–" + s.gamesLost + "</td><td>" + (s.streak > 0 ? "W" + s.streak : s.streak < 0 ? "L" + -s.streak : "—") + "</td><td>" + form(s.form) + "</td></tr>").join("") + "</table>";
-	h += "<h2>Ladder</h2><p>" + d.ladder.map((s, i) => (i + 1) + ". " + '<a href="/sports/player/' + esc(s.screen_name) + '">' + esc(s.nickname || s.name) + "</a>").join(" &nbsp;·&nbsp; ") + "</p>";
-	if (d.teams.length) h += "<h2>Doubles teams</h2><table><tr><th>Team</th><th>W</th><th>L</th><th>Games</th><th>Form</th></tr>" +
-		d.teams.map((t) => "<tr><td>" + t.players.map((p) => esc(p.nickname || p.screen_name)).join(" & ") + "</td><td>" + t.won + "</td><td>" + t.lost + "</td><td>" + t.gamesWon + "–" + t.gamesLost + "</td><td>" + form(t.form) + "</td></tr>").join("") + "</table>";
-	h += "<h2>Upcoming</h2>" + (d.upcoming.length ? d.upcoming.map((m) => '<div class="box">' + matchLine(m) + "</div>").join("") : '<p class="dim">Nothing scheduled.</p>');
-	h += "<h2>Recent results</h2>" + (d.recent.length ? d.recent.map((m) => '<div class="box">' + matchLine(m) + "</div>").join("") : '<p class="dim">No results yet.</p>');
-	h += "<h2>Tournaments</h2>" + (d.tournaments.length ? d.tournaments.map((t) => '<div class="box"><a href="/sports/tournament/' + t.id + '"><b>' + esc(t.name) + '</b></a> <span class="pill">' + esc(t.status) + "</span>" + (t.champion ? ' <span class="dim small">Champion decided</span>' : "") + "</div>").join("") : '<p class="dim">No tournaments yet.</p>');
-	if (d.prizes.length) h += "<h2>Prizes</h2>" + d.prizes.map((p) => '<div class="box"><b>' + esc(p.name) + "</b>" + (p.amount ? " · " + usd(p.amount) : "") + (p.description ? '<div class="dim small">' + esc(p.description) + "</div>" : "") + (p.awardedAt ? '<div class="small">Won by ' + (p.winnerName ? "@" + esc(p.winnerName) : esc(p.winnerSide || "")) + "</div>" : '<div class="dim small">Not awarded yet</div>') + "</div>").join("");
+	return h;
+}
+function tabTournaments(d) {
+	let h = d.tournaments.length ? d.tournaments.map((t) => '<div class="box"><a href="/sports/tournament/' + t.id + '"><b>' + esc(t.name) + '</b></a> <span class="pill">' + esc(t.status) + "</span>" + (t.description ? '<div class="small">' + esc(t.description) + "</div>" : "") + (t.champion ? ' <span class="dim small">Champion decided</span>' : "") + "</div>").join("") : '<p class="dim">No tournaments yet.</p>';
+	if (d.access.commissioner) h += '<div class="box"><h3 style="margin-top:0">New tournament</h3>' +
+		'<div class="field"><label>Name</label><input id="t-name" placeholder="Christmas Classic"></div>' +
+		'<div class="field"><label>Description (optional)</label><textarea id="t-desc" rows="2"></textarea></div>' +
+		'<div class="field"><label>Entrants in seed order, one per line (@handle each; doubles: two handles per line)</label><textarea id="t-entrants" rows="4" placeholder="@dad&#10;@mom"></textarea></div>' +
+		'<div class="grid2"><div class="field"><label>Kind</label><select id="t-kind"><option value="singles">Singles</option><option value="doubles">Doubles</option></select></div><div class="field"><label>Best of</label><select id="t-bo">' + [1, 3, 5, 7, 9].map((n) => "<option" + (n === d.sport.bestOf ? " selected" : "") + ">" + n + "</option>").join("") + "</select></div></div>" +
+		'<button class="btn primary" id="t-create">Create tournament</button></div>';
+	return h;
+}
+function tabAwards(d) {
+	let h = "<h2>Prizes</h2>" + (d.prizes.length ? d.prizes.map((p) => '<div class="box"><b>' + esc(p.name) + "</b>" + (p.amount ? " · " + usd(p.amount) : "") + (p.description ? '<div class="dim small">' + esc(p.description) + "</div>" : "") + (p.awardedAt ? '<div class="small">Won by ' + (p.winnerName ? "@" + esc(p.winnerName) : esc(p.winnerSide || "")) + "</div>" : '<div class="dim small">Not awarded yet</div>') + "</div>").join("") : '<p class="dim">No prizes yet.</p>');
+	h += '<div id="awdefs"><p class="dim">Loading awards…</p></div>';
+	if (d.access.commissioner) h += '<div class="box"><h3 style="margin-top:0">Awards</h3>' +
+		'<div class="grid2"><div class="field"><label>New award name</label><input id="aw-name" placeholder="Golden Paddle"></div><div class="field"><label>Glyph (emoji, the fallback)</label><input id="aw-glyph" maxlength="8" placeholder="🏆"></div></div>' +
+		'<div class="field"><label>Description</label><input id="aw-desc"></div>' +
+		'<div class="field"><label>Picture (optional — PNG/JPEG/WebP, up to 2 MB; shows wherever the award does)</label><input id="aw-file" type="file" accept="image/png,image/jpeg,image/webp"></div>' +
+		'<button class="btn" id="aw-create">Create award</button>' +
+		'<div class="grid2" style="margin-top:12px"><div class="field"><label>Give award — winner @handle (or team key)</label><input id="aw-side" placeholder="@dad"></div><div class="field"><label>Award</label><select id="aw-def"></select></div></div>' +
+		'<div class="field"><label>Note (optional)</label><input id="aw-note"></div><button class="btn" id="aw-give">Give award</button>' +
+		'<h3>Prize on a tournament</h3><div class="grid2"><div class="field"><label>Prize name</label><input id="pz-name"></div><div class="field"><label>Equicoins (optional, pays from your wallet)</label><input id="pz-amt" type="number" min="0" placeholder="$"></div></div>' +
+		'<div class="grid2"><div class="field"><label>Tournament</label><select id="pz-t">' + d.tournaments.map((t) => '<option value="' + t.id + '">' + esc(t.name) + "</option>").join("") + '</select></div><div class="field"><label>Description</label><input id="pz-desc"></div></div>' +
+		'<button class="btn" id="pz-create">Attach prize</button></div>';
+	return h;
+}
+function tabVotes(d) {
+	let h = "";
 	for (const w of d.votes) {
-		h += '<div class="box"><b>' + (w.award === "mvp" ? "MVP" : "Best Trash Talk") + '</b> <span class="pill">' + w.status + "</span>" +
-			(w.status === "open" ? '<div class="row" style="margin-top:8px"><select id="vote-' + w.id + '">' + d.players.map((p) => '<option value="' + p.key + '"' + (w.myChoice === p.key ? " selected" : "") + ">" + esc(p.nickname || p.name) + "</option>").join("") + '</select><button class="btn" data-vote="' + w.id + '">Vote</button></div><p class="dim small">' + w.totalVotes + " votes in — results show when voting closes.</p>"
+		h += '<div class="box"><b>' + esc(w.title) + '</b> <span class="pill">' + w.status + "</span>" +
+			(w.status === "open"
+				? (d.access.member
+					? '<div class="row" style="margin-top:8px"><select id="vote-' + w.id + '">' + d.players.map((p) => '<option value="' + p.key + '"' + (w.myChoice === p.key ? " selected" : "") + ">" + esc(p.nickname || p.name) + "</option>").join("") + '</select><button class="btn" data-vote="' + w.id + '">Vote</button></div><p class="dim small">' + w.totalVotes + " votes in — results show when voting closes.</p>"
+					: '<p class="dim small">' + w.totalVotes + " votes in — members vote here; results show when voting closes.</p>")
 				: "<p>" + (w.results || []).map((r) => esc(r.screen_name) + ": " + r.votes).join(" · ") + "</p>") +
 			(d.access.commissioner && w.status === "open" ? '<button class="btn danger" data-voteclose="' + w.id + '">Close voting & award</button>' : "") + "</div>";
 	}
-	if (d.access.commissioner) h += commissionerPanel(d);
-	main.innerHTML = h;
-	bindDashboard(d);
-	if (d.live.length) setTimeout(() => { if (location.pathname === "/sports") renderDashboard().catch(() => {}); }, 5000);
+	if (!d.votes.length) h += '<p class="dim">No votes yet.</p>';
+	if (d.access.commissioner) h += '<div class="box"><h3 style="margin-top:0">Vote types</h3><p>' +
+		d.voteDefs.map((x) => '<span class="pill">' + esc(x.title) + "</span>").join(" ") + "</p>" +
+		'<div class="row">' + d.voteDefs.map((x) => '<button class="btn" data-voteopen="' + x.id + '">Open “' + esc(x.title) + '” vote</button>').join("") + "</div>" +
+		'<div class="grid2" style="margin-top:12px"><div class="field"><label>New vote type</label><input id="vd-title" placeholder="Best Serve"></div><div class="field"><label>&nbsp;</label><button class="btn" id="vd-create">Create vote type</button></div></div></div>';
+	return h;
 }
-
-function commissionerPanel(d) {
-	const playerOpts = d.players.map((p) => "@" + p.screen_name).join(", ");
-	return '<div class="box"><h2 style="margin-top:0">Commissioner</h2>' +
+function tabBetting(d) {
+	const canBet = d.access.canBet;
+	const joinNote = d.access.member ? "" : (d.league.isPublic && !d.league.outsiderBetting ? "Betting on this league is members-only — ask the league to add you, or to open outsider betting." : "");
+	let h = '<p class="dim">Markets are pools: winners split the whole pot. Implied percentages come from the pools; before any money is in, you see the opening line from the ladder. <a href="/betting?league=' + leagueState.lid + '">Open the Betting tab →</a></p>';
+	if (!d.upcoming.length) h += '<p class="dim">No matches open for betting right now.</p>';
+	for (const m of d.upcoming) {
+		h += '<div class="box"><a href="/sports/match/' + m.id + '"><b>' + esc(m.a.label) + " vs " + esc(m.b.label) + '</b></a> <span class="dim small">' + when(m.scheduledAt) + '</span><div data-pools="' + m.id + '"><p class="dim small">Loading markets…</p></div></div>';
+	}
+	if (d.biggestBets) h += biggestBetsHtml(d.biggestBets);
+	setTimeout(async () => {
+		for (const m of d.upcoming) {
+			const el = document.querySelector('[data-pools="' + m.id + '"]');
+			if (!el) continue;
+			try {
+				const md = await api("match", { id: m.id });
+				el.innerHTML = poolsCards(md, md.match, canBet, joinNote);
+				bindBets(el, () => renderLeague(leagueState.lid));
+			} catch (e) { el.innerHTML = '<p class="err">' + esc(e.message) + "</p>"; }
+		}
+	}, 0);
+	return h;
+}
+function tabSettings(d) {
+	const L = d.league;
+	const sportOpts = ["Ping Pong"];
+	let h = '<div class="box"><h3 style="margin-top:0">League settings</h3>' +
 		'<div class="grid2"><div class="field"><label>League name</label><input id="c-name" value="' + esc(d.name) + '"></div><div class="field"><label>&nbsp;</label><button class="btn" id="c-rename">Rename league</button></div></div>' +
-		'<div class="grid2"><div class="field"><label>Add member (spectator) by @handle</label><input id="c-member" placeholder="@handle"></div><div class="field"><label>&nbsp;</label><span><button class="btn" id="c-member-add">Add member</button> <button class="btn danger" id="c-member-del">Remove</button></span></div></div>' +
-		'<div class="grid2"><div class="field"><label>Add player by @handle (auto-adds as member)</label><input id="c-player" placeholder="@handle"></div><div class="field"><label>&nbsp;</label><span><button class="btn" id="c-player-add">Add player</button> <button class="btn danger" id="c-player-del">Remove player</button></span></div></div>' +
+		'<div class="field"><label>Bio / about (no length limit — write as much as the league wants)</label><textarea id="c-bio" rows="4">' + esc(L.bio) + '</textarea></div><button class="btn" id="c-bio-save">Save bio</button>' +
+		'<div class="grid2" style="margin-top:14px"><div class="field"><label>Sport type (a preset, or type your own)</label><input id="c-sport" list="sportlist2" value="' + esc(L.sport.name) + '"><datalist id="sportlist2">' + sportOpts.map((s) => "<option value=\"" + s + "\"></option>").join("") + '</datalist></div><div class="field"><label>&nbsp;</label><button class="btn" id="c-sport-save">Set sport</button></div></div>' +
+		'<p class="dim small">Current format default: best of ' + L.sport.bestOf + ", games to " + L.sport.pointsToWin + ". A league still using its sport-derived name is renamed with the sport.</p>" +
+		'<div class="field"><label><input type="checkbox" id="c-public"' + (L.isPublic ? " checked" : "") + '> Public league — anyone on the instance can view its games, standings, stats and markets (aggregate only)</label></div>' +
+		'<div class="field"><label><input type="checkbox" id="c-outsider"' + (L.outsiderBetting ? " checked" : "") + '> Outsider betting — any signed-in account may bet on this league (public leagues only; private leagues never take outsider bets)</label></div>' +
+		'<div class="field"><label><input type="checkbox" id="c-biggest"' + (L.showBiggestBets ? " checked" : "") + '> Show biggest bets publicly — bettor handles and stakes appear in the biggest-bets list</label></div>' +
+		'<button class="btn" id="c-toggles">Save visibility & betting toggles</button></div>';
+	h += '<div class="box"><h3 style="margin-top:0">People</h3>' +
+		'<p class="small">Members: ' + (d.members.map((m) => "@" + esc(m.screen_name)).join(", ") || "none yet") + "</p>" +
+		'<p class="small">Operators: ' + (d.operators.map((m) => "@" + esc(m.screen_name)).join(", ") || "none") + ' <span class="dim">(an operator also needs the League role in the admin console to run this league)</span></p>' +
+		'<div class="grid2"><div class="field"><label>Member (spectator) by @handle</label><input id="c-member" placeholder="@handle"></div><div class="field"><label>&nbsp;</label><span><button class="btn" id="c-member-add">Add member</button> <button class="btn danger" id="c-member-del">Remove</button></span></div></div>' +
+		'<div class="grid2"><div class="field"><label>Player by @handle (auto-adds as member)</label><input id="c-player" placeholder="@handle"></div><div class="field"><label>&nbsp;</label><span><button class="btn" id="c-player-add">Add player</button> <button class="btn danger" id="c-player-del">Remove player</button></span></div></div>' +
+		'<div class="grid2"><div class="field"><label>Operator by @handle</label><input id="c-op" placeholder="@handle"></div><div class="field"><label>&nbsp;</label><span><button class="btn" id="c-op-add">Add operator</button> <button class="btn danger" id="c-op-del">Remove</button></span></div></div>' +
 		'<div class="grid2"><div class="field"><label>Handicap for @handle (0–10 pts head start)</label><input id="c-hcap-h" placeholder="@handle"></div><div class="field"><label>Points</label><input id="c-hcap" type="number" min="0" max="10" value="0"></div></div>' +
 		'<button class="btn" id="c-hcap-set">Set handicap</button>' +
-		"<h3>New match</h3>" +
-		'<div class="grid2"><div class="field"><label>Side A (@handle, or two for doubles)</label><input id="m-a" placeholder="@dad"></div><div class="field"><label>Side B</label><input id="m-b" placeholder="@mom"></div></div>' +
-		'<div class="grid2"><div class="field"><label>Kind</label><select id="m-kind"><option value="singles">Singles</option><option value="doubles">Doubles (comma-separate pairs)</option></select></div><div class="field"><label>When (optional)</label><input id="m-when" type="datetime-local"></div></div>' +
-		'<div class="grid2"><div class="field"><label>Best of</label><select id="m-bo"><option>1</option><option>3</option><option selected>5</option><option>7</option><option>9</option></select></div><div class="field"><label>Games to</label><select id="m-ptw"><option selected>11</option><option>15</option><option>21</option></select></div></div>' +
-		'<button class="btn primary" id="m-create">Create match</button>' +
-		"<h3>New tournament</h3>" +
-		'<div class="field"><label>Name</label><input id="t-name" placeholder="Christmas Classic"></div>' +
-		'<div class="field"><label>Entrants in seed order, one per line (@handle each; doubles: two handles per line)</label><textarea id="t-entrants" rows="4" placeholder="@dad&#10;@mom"></textarea></div>' +
-		'<div class="grid2"><div class="field"><label>Kind</label><select id="t-kind"><option value="singles">Singles</option><option value="doubles">Doubles</option></select></div><div class="field"><label>Best of</label><select id="t-bo"><option>1</option><option>3</option><option selected>5</option><option>7</option></select></div></div>' +
-		'<button class="btn primary" id="t-create">Create tournament</button>' +
-		"<h3>Awards & votes</h3>" +
-		'<div class="grid2"><div class="field"><label>New award name</label><input id="aw-name" placeholder="Golden Paddle"></div><div class="field"><label>Glyph (emoji)</label><input id="aw-glyph" maxlength="8" placeholder="🏆"></div></div>' +
-		'<div class="field"><label>Description</label><input id="aw-desc"></div><button class="btn" id="aw-create">Create award</button>' +
-		'<div class="grid2" style="margin-top:12px"><div class="field"><label>Give award — winner @handle (or team key)</label><input id="aw-side" placeholder="@dad"></div><div class="field"><label>Award</label><select id="aw-def"></select></div></div>' +
-		'<div class="field"><label>Note (optional)</label><input id="aw-note"></div><button class="btn" id="aw-give">Give award</button>' +
-		'<div class="row" style="margin-top:12px"><button class="btn" data-voteopen="mvp">Open MVP vote</button><button class="btn" data-voteopen="trash_talk">Open Best Trash Talk vote</button></div>' +
-		'<p class="dim small">Players so far: ' + esc(playerOpts) + "</p></div>";
+		'<div class="grid2" style="margin-top:12px"><div class="field"><label>Player color for @handle</label><input id="c-color-h" placeholder="@handle"></div><div class="field"><label>Color</label><input id="c-color" type="color" value="#1d9bf0"></div></div>' +
+		'<button class="btn" id="c-color-set">Set color</button>' +
+		'<p class="dim small">Players so far: ' + esc(d.players.map((p) => "@" + p.screen_name).join(", ")) + "</p></div>";
+	return h;
 }
 
-function bindDashboard(d) {
-	const save = $("#pf-save");
-	if (save) save.onclick = async () => { await act(() => api("saveProfile", { nickname: $("#pf-nick").value, style: $("#pf-style").value }), "Saved."); renderDashboard(); };
-	document.querySelectorAll("[data-vote]").forEach((b) => b.onclick = async () => { await act(() => api("vote", { windowId: b.dataset.vote, choice: $("#vote-" + b.dataset.vote).value }), "Vote in."); renderDashboard(); });
-	document.querySelectorAll("[data-voteclose]").forEach((b) => b.onclick = async () => { await act(() => api("voteClose", { id: b.dataset.voteclose }), "Voting closed."); renderDashboard(); });
-	if (!d.access.commissioner) return;
-	const H = (id) => $(id).value.trim();
-	$("#c-rename").onclick = async () => { await act(() => api("rename", { name: H("#c-name") }), "Renamed."); renderDashboard(); };
-	$("#c-member-add").onclick = async () => { await act(() => api("memberAdd", { handle: H("#c-member") }), "Added."); };
-	$("#c-member-del").onclick = async () => { await act(() => api("memberRemove", { handle: H("#c-member") }), "Removed."); renderDashboard(); };
-	$("#c-player-add").onclick = async () => { await act(() => api("playerAdd", { handle: H("#c-player") }), "Added."); renderDashboard(); };
-	$("#c-player-del").onclick = async () => { await act(() => api("playerRemove", { handle: H("#c-player") }), "Removed."); renderDashboard(); };
-	$("#c-hcap-set").onclick = async () => { await act(() => api("setHandicap", { handle: H("#c-hcap-h"), handicap: Number(H("#c-hcap")) }), "Set."); renderDashboard(); };
-	$("#m-create").onclick = async () => {
-		const kind = $("#m-kind").value;
-		const split = (v) => v.split(",").map((s) => s.trim()).filter(Boolean);
-		const body = kind === "doubles" ? { kind, aTeam: split(H("#m-a")), bTeam: split(H("#m-b")) } : { kind, a: H("#m-a"), b: H("#m-b") };
-		body.bestOf = Number($("#m-bo").value); body.pointsToWin = Number($("#m-ptw").value);
-		if (H("#m-when")) body.scheduledAt = new Date(H("#m-when")).toISOString();
-		const out = await act(() => api("createMatch", body), "Match created.");
-		if (out) location.assign("/sports/match/" + out.id);
-	};
-	$("#t-create").onclick = async () => {
-		const kind = $("#t-kind").value;
-		const lines = $("#t-entrants").value.split("\n").map((s) => s.trim()).filter(Boolean);
-		const entrants = kind === "doubles" ? lines.map((l) => l.split(",").map((s) => s.trim())) : lines;
-		const out = await act(() => api("createTournament", { name: H("#t-name"), kind, entrants, bestOf: Number($("#t-bo").value) }), "Tournament created.");
-		if (out) location.assign("/sports/tournament/" + out.id);
-	};
-	api("awardDefs").then(({ defs }) => { const sel = $("#aw-def"); if (sel) sel.innerHTML = defs.map((x) => '<option value="' + x.id + '">' + esc(x.glyph + " " + x.name) + "</option>").join(""); }).catch(() => {});
-	$("#aw-create").onclick = async () => { await act(() => api("awardDefCreate", { name: H("#aw-name"), glyph: H("#aw-glyph"), description: H("#aw-desc") }), "Award created."); renderDashboard(); };
-	$("#aw-give").onclick = async () => {
-		let side = H("#aw-side");
-		const out = await act(async () => {
-			// a bare handle means that player; resolve to their id through the players list
-			return api("awardGive", { defId: $("#aw-def").value, side: await sideIdOf(side), note: H("#aw-note") });
-		}, "Awarded.");
-		void out;
-	};
-	document.querySelectorAll("[data-voteopen]").forEach((b) => b.onclick = async () => { await act(() => api("voteOpen", { award: b.dataset.voteopen }), "Voting open."); renderDashboard(); });
-	async function sideIdOf(handle) {
-		if (!handle.startsWith("@")) return handle;
-		const p = await api("player", { handle });
-		return p.player.id;
+function bindLeagueTab(tab, d) {
+	const lid = leagueState.lid;
+	const rerender = () => renderLeague(lid);
+	const H = (id) => $(id) ? $(id).value.trim() : "";
+	const withLid = (body) => ({ leagueId: lid, ...(body || {}) });
+	if (tab === "players") {
+		const save = $("#pf-save");
+		if (save) save.onclick = async () => { await act(() => api("saveProfile", withLid({ nickname: $("#pf-nick").value, style: $("#pf-style").value, color: $("#pf-color").value })), "Saved."); rerender(); };
+	}
+	if (tab === "matches") {
+		const c = $("#m-create");
+		if (c) c.onclick = async () => {
+			const kind = $("#m-kind").value;
+			const split = (v) => v.split(",").map((s) => s.trim()).filter(Boolean);
+			const body = kind === "doubles" ? { kind, aTeam: split(H("#m-a")), bTeam: split(H("#m-b")) } : { kind, a: H("#m-a"), b: H("#m-b") };
+			body.bestOf = Number($("#m-bo").value); body.pointsToWin = Number($("#m-ptw").value);
+			if (H("#m-when")) body.scheduledAt = new Date(H("#m-when")).toISOString();
+			const out = await act(() => api("createMatch", withLid(body)), "Match created.");
+			if (out) location.assign("/sports/match/" + out.id);
+		};
+	}
+	if (tab === "tournaments") {
+		const c = $("#t-create");
+		if (c) c.onclick = async () => {
+			const kind = $("#t-kind").value;
+			const lines = $("#t-entrants").value.split("\n").map((s) => s.trim()).filter(Boolean);
+			const entrants = kind === "doubles" ? lines.map((l) => l.split(",").map((s) => s.trim())) : lines;
+			const out = await act(() => api("createTournament", withLid({ name: H("#t-name"), description: $("#t-desc").value, kind, entrants, bestOf: Number($("#t-bo").value) })), "Tournament created.");
+			if (out) location.assign("/sports/tournament/" + out.id);
+		};
+	}
+	if (tab === "awards") {
+		const loadDefs = () => api("awardDefs", withLid()).then(({ defs }) => {
+			const box = $("#awdefs");
+			if (box) box.innerHTML = "<h2>Awards</h2>" + (defs.length ? defs.map((x) => '<div class="box">' + (x.image ? '<img class="awimg" src="' + esc(x.image) + '" alt="">' : esc(x.glyph || "🏆") + " ") + "<b>" + esc(x.name) + '</b> <span class="dim small">by @' + esc(x.creator) + "</span>" + (x.description ? '<div class="dim small">' + esc(x.description) + "</div>" : "") +
+				(d.access.commissioner ? '<div class="row" style="margin-top:8px"><input style="width:auto" type="file" id="awf-' + x.id + '" accept="image/png,image/jpeg,image/webp"><button class="btn" data-awimg="' + x.id + '">Set picture</button></div>' : "") + "</div>").join("") : '<p class="dim">No awards defined yet.</p>');
+			const sel = $("#aw-def");
+			if (sel) sel.innerHTML = defs.map((x) => '<option value="' + x.id + '">' + esc((x.glyph || "🏆") + " " + x.name) + "</option>").join("");
+			document.querySelectorAll("[data-awimg]").forEach((b) => b.onclick = async () => {
+				const f = document.getElementById("awf-" + b.dataset.awimg);
+				if (!f || !f.files || !f.files[0]) return toast("Pick an image first.", true);
+				try {
+					const r = await fetch("/sports/api/awardImage/" + b.dataset.awimg, { method: "POST", headers: { "x-csrf-token": csrf }, body: f.files[0] });
+					const out = await r.json().catch(() => ({}));
+					if (!r.ok) throw new Error(out.error || "Upload failed.");
+					toast("Picture set."); loadDefs();
+				} catch (e) { toast(e.message, true); }
+			});
+		}).catch(() => {});
+		loadDefs();
+		const ac = $("#aw-create");
+		if (ac) ac.onclick = async () => {
+			const out = await act(() => api("awardDefCreate", withLid({ name: H("#aw-name"), glyph: H("#aw-glyph"), description: H("#aw-desc") })), "Award created.");
+			const f = $("#aw-file");
+			if (out && f && f.files && f.files[0]) {
+				try {
+					const r = await fetch("/sports/api/awardImage/" + out.id, { method: "POST", headers: { "x-csrf-token": csrf }, body: f.files[0] });
+					if (!r.ok) { const o = await r.json().catch(() => ({})); throw new Error(o.error || "Upload failed."); }
+					toast("Award created, picture set.");
+				} catch (e) { toast(e.message, true); }
+			}
+			rerender();
+		};
+		const ag = $("#aw-give");
+		if (ag) ag.onclick = async () => {
+			let side = H("#aw-side");
+			if (side.startsWith("@")) {
+				const p = await api("player", withLid({ handle: side }));
+				side = p.player.id;
+			}
+			await act(() => api("awardGive", withLid({ defId: $("#aw-def").value, side, note: H("#aw-note") })), "Awarded.");
+		};
+		const pz = $("#pz-create");
+		if (pz) pz.onclick = async () => {
+			const amt = $("#pz-amt").value;
+			await act(() => api("prizeCreate", withLid({ tournamentId: $("#pz-t").value, name: $("#pz-name").value, description: $("#pz-desc").value, amountCents: amt ? Math.round(Number(amt) * 100) : undefined })), "Prize attached.");
+			rerender();
+		};
+	}
+	if (tab === "votes") {
+		document.querySelectorAll("[data-vote]").forEach((b) => b.onclick = async () => { await act(() => api("vote", { windowId: b.dataset.vote, choice: $("#vote-" + b.dataset.vote).value }), "Vote in."); rerender(); });
+		document.querySelectorAll("[data-voteclose]").forEach((b) => b.onclick = async () => { await act(() => api("voteClose", { id: b.dataset.voteclose }), "Voting closed."); rerender(); });
+		document.querySelectorAll("[data-voteopen]").forEach((b) => b.onclick = async () => { await act(() => api("voteOpen", withLid({ defId: b.dataset.voteopen })), "Voting open."); rerender(); });
+		const vc = $("#vd-create");
+		if (vc) vc.onclick = async () => { await act(() => api("voteDefCreate", withLid({ title: H("#vd-title") })), "Vote type created."); rerender(); };
+	}
+	if (tab === "settings") {
+		$("#c-rename").onclick = async () => { await act(() => api("rename", withLid({ name: H("#c-name") })), "Renamed."); rerender(); };
+		$("#c-bio-save").onclick = async () => { await act(() => api("setBio", withLid({ bio: $("#c-bio").value })), "Bio saved."); rerender(); };
+		$("#c-sport-save").onclick = async () => { await act(() => api("setSport", withLid({ sport: H("#c-sport") })), "Sport set."); rerender(); };
+		$("#c-toggles").onclick = async () => {
+			await act(() => api("setVisibility", withLid({ public: $("#c-public").checked })), "Saved.");
+			await act(() => api("setToggles", withLid({ outsiderBetting: $("#c-outsider").checked, showBiggestBets: $("#c-biggest").checked })), "Toggles saved.");
+			rerender();
+		};
+		$("#c-member-add").onclick = async () => { await act(() => api("memberAdd", withLid({ handle: H("#c-member") })), "Added."); rerender(); };
+		$("#c-member-del").onclick = async () => { await act(() => api("memberRemove", withLid({ handle: H("#c-member") })), "Removed."); rerender(); };
+		$("#c-player-add").onclick = async () => { await act(() => api("playerAdd", withLid({ handle: H("#c-player") })), "Added."); rerender(); };
+		$("#c-player-del").onclick = async () => { await act(() => api("playerRemove", withLid({ handle: H("#c-player") })), "Removed."); rerender(); };
+		$("#c-op-add").onclick = async () => { await act(() => api("operatorAdd", withLid({ handle: H("#c-op") })), "Operator added."); rerender(); };
+		$("#c-op-del").onclick = async () => { await act(() => api("operatorRemove", withLid({ handle: H("#c-op") })), "Operator removed."); rerender(); };
+		$("#c-hcap-set").onclick = async () => { await act(() => api("setHandicap", withLid({ handle: H("#c-hcap-h"), handicap: Number(H("#c-hcap")) })), "Set."); rerender(); };
+		$("#c-color-set").onclick = async () => { await act(() => api("setColor", withLid({ handle: H("#c-color-h"), color: $("#c-color").value })), "Color set."); rerender(); };
 	}
 }
+
+// -------------------------------------------------------------- match view
 
 async function renderMatch(id) {
 	const d = await api("match", { id });
 	const m = d.match, main = $("#main");
+	const lid = m.leagueId;
+	const canBet = d.access.member || (d.access.isPublic && d.access.outsiderBetting);
+	const joinNote = d.access.member ? "" : "Betting on this league is members-only.";
 	const gamesStr = m.games.map((g) => g[0] + "–" + g[1]).join(", ");
-	let h = '<p><a href="/sports">← League</a>' + (m.tournamentId ? ' · <a href="/sports/tournament/' + m.tournamentId + '">Tournament bracket</a>' : "") + "</p>" +
+	let h = headerBar("sports") +
+		'<p><a href="/sports/league/' + lid + '">← ' + esc(d.league.sport.emoji) + " " + esc(d.league.name) + "</a>" + (m.tournamentId ? ' · <a href="/sports/tournament/' + m.tournamentId + '">Tournament bracket</a>' : "") + "</p>" +
 		"<h1>" + sideLabel(m.a) + " vs " + sideLabel(m.b) + "</h1>" +
 		'<p class="dim">Best of ' + m.bestOf + ", games to " + m.pointsToWin + " · " + esc(m.status) + (m.scheduledAt ? " · " + when(m.scheduledAt) : "") + "</p>";
 	if (m.status === "live") h += '<div class="scorebug"><span class="pill live">LIVE</span> <span class="bigscore">' + m.live.a + " — " + m.live.b + '</span><div class="dim small">Games so far: ' + (gamesStr || "none") + "</div></div>";
 	if (m.status === "finished") h += '<div class="box"><b>Final:</b> ' + gamesStr + " — " + esc(m.winner === m.a.key ? m.a.label : m.b.label) + " wins</div>";
 	h += '<div class="grid2">' +
-		[m.a, m.b].map((s, i) => { const det = i === 0 ? d.aDetail : d.bDetail; return '<div class="box"><b>' + sideLabel(s) + "</b>" + s.players.map((p) => '<div class="small"><a href="/sports/player/' + esc(p.screen_name) + '">@' + esc(p.screen_name) + "</a>" + (p.nickname ? " · " + esc(p.nickname) : "") + "</div>").join("") +
+		[m.a, m.b].map((s, i) => { const det = i === 0 ? d.aDetail : d.bDetail; return '<div class="box side" style="--sc:' + esc(s.players[0] ? s.players[0].color : "#2f3336") + '"><b>' + sideLabel(s) + "</b>" + s.players.map((p) => '<div class="small"><a href="/sports/league/' + lid + "/player/" + esc(p.screen_name) + '">' + avs([p]) + "@" + esc(p.screen_name) + "</a>" + (p.nickname ? " · " + esc(p.nickname) : "") + "</div>").join("") +
 			'<div class="dim small">Record ' + det.standing.won + "W–" + det.standing.lost + "L" + (det.ladderPos ? " · Ladder #" + det.ladderPos : "") + " · Streak " + (det.standing.streak > 0 ? "W" + det.standing.streak : det.standing.streak < 0 ? "L" + -det.standing.streak : "—") + "</div><div>" + form(det.standing.form) + "</div></div>"; }).join("") + "</div>";
 	h += '<p class="dim">Head to head: ' + d.h2h.aWins + " – " + d.h2h.bWins + (d.h2h.last ? " · last meeting went to " + esc(d.h2h.last.winnerKey === m.a.key ? m.a.label : m.b.label) : "") + "</p>";
 	if (d.canScore && m.status === "scheduled") h += '<button class="btn primary" id="sc-start">Start match (go live)</button> ';
 	if (d.canScore && m.status === "live") h += '<div class="box"><h3 style="margin-top:0">Scorekeeper — game ' + (m.games.length + 1) + '</h3><div class="grid2">' +
-		[m.a, m.b].map((s, i) => '<div><div class="dim small">' + esc(s.label) + '</div><div class="row"><button class="btn big" data-point="' + (i === 0 ? "a" : "b") + ':1">+1</button></div><button class="btn" data-point="' + (i === 0 ? "a" : "b") + ':-1">−1 correction</button></div>').join("") + "</div>" +
+		[m.a, m.b].map((s, i) => '<div><div class="dim small">' + esc(s.label) + '</div><div class="row"><button class="btn big" style="border-color:' + esc(s.players[0] ? s.players[0].color : "") + '" data-point="' + (i === 0 ? "a" : "b") + ':1">+1</button></div><button class="btn" data-point="' + (i === 0 ? "a" : "b") + ':-1">−1 correction</button></div>').join("") + "</div>" +
 		'<div class="row" style="margin-top:10px"><span class="bigscore">' + m.live.a + " — " + m.live.b + '</span><button class="btn primary" id="sc-game">End game</button></div></div>';
 	if (d.canScore && (m.status === "scheduled" || m.status === "live")) h += '<div class="box"><h3 style="margin-top:0">Report the result</h3><div class="field"><label>Game scores, one per line, like 11-7</label><textarea id="rp-games" rows="3"></textarea></div><button class="btn" id="rp-go">Report result</button></div>';
-	h += "<h2>Betting</h2>" + poolsHtml(d, m);
+	h += "<h2>Betting</h2>" + poolsCards(d, m, canBet, joinNote);
+	if (d.myBets.length) h += '<p class="dim small">Your bets here: ' + d.myBets.map((b) => usd(b.amount) + " (" + b.status + (b.status === "won" ? ", paid " + usd(b.payout) : "") + ")").join(" · ") + "</p>";
 	if (d.prizes.length) h += "<h2>Prizes on this match</h2>" + d.prizes.map((p) => '<div class="box"><b>' + esc(p.name) + "</b>" + (p.amount ? " · " + usd(p.amount) : "") + (p.awardedAt ? ' <span class="dim small">awarded</span>' : "") + "</div>").join("");
 	h += "<h2>Conversation</h2>" + (d.thread.length ? d.thread.map((p) => '<div class="box"><b>@' + esc(p.screen_name) + '</b> <span class="dim small">' + when(p.created_at) + "</span><p>" + esc(p.text) + "</p></div>").join("") : '<p class="dim">No posts yet.</p>');
-	if (m.postId) h += '<p><a href="/sports/match/' + m.id + '">This page</a> · the match post lives in the main feed too.</p>';
 	h += '<div class="row">' + (m.status === "finished" && d.access.commissioner ? '<button class="btn" id="rm-go">Rematch</button>' : "") + "</div>";
 	if (d.access.commissioner) h += commMatchTools(d, m);
 	main.innerHTML = h;
 	bindMatch(d, m);
+	bindBets(main, () => renderMatch(id));
 	if (m.status === "live") setTimeout(() => renderMatch(id).catch(() => {}), 5000);
-}
-
-function poolsHtml(d, m) {
-	const open = m.status === "scheduled";
-	const odds = (o) => o == null ? "—" : Number(o).toFixed(2);
-	let h = "";
-	if (d.myBets.length) h += '<p class="dim small">Your bets here: ' + d.myBets.map((b) => usd(b.amount) + " (" + b.status + (b.status === "won" ? ", paid " + usd(b.payout) : "") + ")").join(" · ") + "</p>";
-	const market = (title, pool, sides, kind, extra) => '<div class="box"><b>' + title + '</b> <span class="dim small">pool ' + usd(pool.total) + "</span>" +
-		sides.map((s) => '<div class="row" style="margin-top:6px"><span style="flex:1">' + esc(s.label) + ' <span class="dim">@' + odds((pool.per.find((p) => p.side === s.side) || {}).odds) + '</span></span>' +
-			(open ? '<input style="width:90px" type="number" min="1" id="bet-' + kind + "-" + extra + "-" + s.side.replace(/[^A-Za-z0-9]/g, "") + '" placeholder="$"><button class="btn" data-bet="' + kind + "|" + extra + "|" + esc(s.side) + '">Bet</button>' : "") + "</div>").join("") + "</div>";
-	h += market("Match winner" + (d.pools.winner.seeded ? " (seeded odds — no bets yet)" : ""), d.pools.winner, [{ side: m.a.key, label: m.a.label }, { side: m.b.key, label: m.b.label }], "winner", "w");
-	for (const p of d.pools.props) h += market("Prop: " + p.label, p.pool, p.options.map((o) => ({ side: o, label: o })), "prop", p.key);
-	for (const c of d.pools.customs) h += market("🏷 " + c.question + ' <span class="dim small">league market · ' + esc(c.status) + "</span>", c.pool, [{ side: "a", label: c.labelA }, { side: "b", label: c.labelB }], "custom", c.id) +
-		(d.access && d.access.commissioner ? "" : "");
-	return h;
 }
 
 function commMatchTools(d, m) {
@@ -255,8 +563,8 @@ function bindMatch(d, m) {
 	const rm = $("#rm-go");
 	if (rm) rm.onclick = async () => {
 		const body = m.kind === "doubles"
-			? { kind: "doubles", aTeam: m.a.players.map((p) => "@" + p.screen_name), bTeam: m.b.players.map((p) => "@" + p.screen_name) }
-			: { kind: "singles", a: "@" + m.a.players[0].screen_name, b: "@" + m.b.players[0].screen_name };
+			? { leagueId: m.leagueId, kind: "doubles", aTeam: m.a.players.map((p) => "@" + p.screen_name), bTeam: m.b.players.map((p) => "@" + p.screen_name) }
+			: { leagueId: m.leagueId, kind: "singles", a: "@" + m.a.players[0].screen_name, b: "@" + m.b.players[0].screen_name };
 		body.bestOf = m.bestOf; body.pointsToWin = m.pointsToWin;
 		const out = await act(() => api("createMatch", body), "Rematch set.");
 		if (out) location.assign("/sports/match/" + out.id);
@@ -280,8 +588,8 @@ function bindMatch(d, m) {
 		renderMatch(m.id);
 	};
 	document.querySelectorAll("[data-csettle]").forEach((b) => b.onclick = async () => {
-		const [id, option] = b.dataset.csettle.split(":");
-		await act(() => api("customBetSettle", { id, option }), "Settled.");
+		const [cid, option] = b.dataset.csettle.split(":");
+		await act(() => api("customBetSettle", { id: cid, option }), "Settled.");
 		renderMatch(m.id);
 	});
 	document.querySelectorAll("[data-cvoid]").forEach((b) => b.onclick = async () => {
@@ -298,53 +606,58 @@ function bindMatch(d, m) {
 		await act(() => api("prizeAward", { id: b.dataset.paward }), "Prize awarded.");
 		renderMatch(m.id);
 	});
-	document.querySelectorAll("[data-bet]").forEach((b) => b.onclick = async () => {
-		const [kind, extra, side] = b.dataset.bet.split("|");
-		const input = $("#bet-" + kind + "-" + extra + "-" + side.replace(/[^A-Za-z0-9]/g, ""));
-		const cents = Math.round(Number(input.value) * 100);
-		if (!cents) return toast("Enter an amount first.", true);
-		const body = { matchId: m.id, amountCents: cents };
-		if (kind === "winner") body.side = side;
-		if (kind === "prop") { body.propKey = extra; body.option = side; }
-		if (kind === "custom") { body.customBetId = extra; body.option = side; }
-		const r = await fetch("/betting/api/placeBet", { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf }, body: JSON.stringify(body) });
-		const out = await r.json().catch(() => ({}));
-		if (!r.ok) return toast(out.error || "Bet failed.", true);
-		toast("Bet placed."); renderMatch(m.id);
-	});
 }
 
-async function renderPlayer(handle) {
-	const d = await api("player", { handle });
+// ------------------------------------------------------------- player view
+
+async function renderPlayer(lid, handle) {
+	const d = await api("player", lid ? { leagueId: lid, handle } : { handle });
 	const p = d.player, main = $("#main");
-	let h = '<p><a href="/sports">← League</a></p><h1>' + esc(p.nickname || p.name) + '</h1><p class="dim">@' + esc(p.screen_name) + (p.style ? " · " + esc(p.style) : "") + (p.handicap ? ' · <span class="pill">+' + p.handicap + " head start</span>" : "") + "</p>" +
+	const L = d.league;
+	let h = headerBar("sports") +
+		'<p><a href="/sports/league/' + L.id + '">← ' + esc(L.sport.emoji) + " " + esc(L.name) + '</a></p><h1>' + avs([p], true) + esc(p.nickname || p.name) + '</h1><p class="dim">@' + esc(p.screen_name) + (p.style ? " · " + esc(p.style) : "") + (p.handicap ? ' · <span class="pill">+' + p.handicap + " head start</span>" : "") + ' · <span class="cdot" style="background:' + esc(p.color) + '"></span>' + esc(p.color) + "</p>" +
 		'<div class="box"><b>' + d.standing.won + "W – " + d.standing.lost + "L</b> (" + d.standing.winPct + '%) · Ladder #' + (d.ladderPos ?? "—") + " · Streak " + (d.standing.streak > 0 ? "W" + d.standing.streak : d.standing.streak < 0 ? "L" + -d.standing.streak : "—") + "<div>" + form(d.standing.form) + "</div>" +
 		(d.nemesis ? '<p class="dim">Nemesis: @' + esc(d.nemesis.screen_name) + " (" + d.nemesis.wins + " wins over them)</p>" : "") + "</div>";
-	if (d.doubles.length) h += "<h2>Doubles by partner</h2>" + d.doubles.map((x) => '<div class="box">with @' + esc(x.partner) + ": " + x.won + "W – " + x.lost + "L</div>").join("");
-	h += "<h2>Trophy case</h2>" + (d.trophyCase.length ? d.trophyCase.map((t) => '<div class="box">' + esc(t.glyph || "🏆") + " <b>" + esc(t.label) + "</b>" + (t.team ? ' <span class="dim small">(team)</span>' : "") + (t.note ? '<div class="dim small">' + esc(t.note) + "</div>" : "") + '<div class="dim small">from @' + esc(t.giver || "") + " · " + when(t.at) + "</div></div>").join("") : '<p class="dim">Empty shelves — for now.</p>');
+	h += '<div class="box"><h3 style="margin-top:0">Stat line</h3><table>' +
+		"<tr><th>Games W–L</th><th>Points for</th><th>Points against</th><th>Avg pts / game</th><th>Point diff</th><th>Longest win streak</th></tr>" +
+		"<tr><td>" + d.standing.gamesWon + "–" + d.standing.gamesLost + "</td><td>" + d.stats.pointsFor + "</td><td>" + d.stats.pointsAgainst + "</td><td>" + d.stats.avgPointsPerGame + "</td><td>" + (d.stats.pointDiff > 0 ? "+" : "") + d.stats.pointDiff + "</td><td>" + d.stats.longestWinStreak + "</td></tr></table></div>";
+	if (d.doublesLine.played) h += '<div class="box"><h3 style="margin-top:0">Doubles</h3><p>' + d.doublesLine.won + "W – " + d.doublesLine.lost + "L (" + d.doublesLine.winPct + "%) · games " + d.doublesLine.gamesWon + "–" + d.doublesLine.gamesLost + " · points " + d.doublesLine.pointsFor + "–" + d.doublesLine.pointsAgainst + "</p>" +
+		d.doubles.map((x) => '<div class="small">with @' + esc(x.partner) + ": " + x.won + "W – " + x.lost + "L</div>").join("") + "</div>";
+	if (d.tournaments.entries) h += "<h2>Tournaments</h2>" + '<div class="box">' + d.tournaments.entries + " entered · " + d.tournaments.titles + " titles · " + d.tournaments.finals + " finals" +
+		d.tournaments.history.map((t) => '<div class="small">' + esc(t.name) + " — " + esc(t.finish || t.status) + "</div>").join("") + "</div>";
+	h += "<h2>Recent games</h2>" + (d.recentLog.length ? "<table><tr><th>Opponent</th><th>Games</th><th>Result</th></tr>" + d.recentLog.map((x) => "<tr><td>@" + esc(x.opponent) + "</td><td>" + x.games.map((g) => g[0] + "–" + g[1]).join(", ") + '</td><td>' + (x.won ? '<span class="formdot w">W</span>' : '<span class="formdot l">L</span>') + "</td></tr>").join("") + "</table>" : '<p class="dim">No games yet.</p>');
+	h += "<h2>Trophy case</h2>" + (d.trophyCase.length ? d.trophyCase.map((t) => '<div class="box">' + (t.image ? '<img class="awimg" src="' + esc(t.image) + '" alt="">' : esc(t.glyph || "🏆") + " ") + "<b>" + esc(t.label) + "</b>" + (t.team ? ' <span class="dim small">(team)</span>' : "") + (t.note ? '<div class="dim small">' + esc(t.note) + "</div>" : "") + '<div class="dim small">from @' + esc(t.giver || "") + " · " + when(t.at) + "</div></div>").join("") : '<p class="dim">Empty shelves — for now.</p>');
 	if (d.prizesWon.length) h += "<h2>Prizes won</h2>" + d.prizesWon.map((x) => '<div class="box"><b>' + esc(x.name) + "</b>" + (x.amount ? " · " + usd(x.amount) : "") + '<div class="dim small">' + esc(x.description || "") + "</div></div>").join("");
-	h += "<h2>Betting record</h2><div class=\"box\">Wagered " + usd(d.betting.wagered) + " · Net " + usd(d.betting.net) + " · Biggest win " + usd(d.betting.biggestWin) + " · Worst loss " + usd(d.betting.worstLoss) + " · " + d.betting.won + " won / " + d.betting.lost + " lost</div>";
+	if (d.betting) h += "<h2>Betting record</h2><div class=\"box\">Wagered " + usd(d.betting.wagered) + " · Net " + usd(d.betting.net) + " · Biggest win " + usd(d.betting.biggestWin) + " · Worst loss " + usd(d.betting.worstLoss) + " · " + d.betting.won + " won / " + d.betting.lost + " lost</div>";
 	h += "<h2>Upcoming</h2>" + (d.upcoming.length ? d.upcoming.map((m) => '<div class="box">' + matchLine(m) + "</div>").join("") : '<p class="dim">Nothing scheduled.</p>');
 	main.innerHTML = h;
 }
+
+// --------------------------------------------------------- tournament view
 
 async function renderTournament(id) {
 	const d = await api("tournament", { id });
 	const t = d.tournament, main = $("#main");
 	const rounds = {};
 	for (const m of d.matches) (rounds[m.round] = rounds[m.round] || []).push(m);
-	let h = '<p><a href="/sports">← League</a></p><h1>🏆 ' + esc(t.name) + '</h1><p class="dim">' + esc(t.status) + " · " + t.entrants.length + " entrants</p>";
-	if (t.champion) h += '<div class="scorebug">Champion: <b>' + esc(t.champion) + "</b></div>";
+	let h = headerBar("sports") +
+		'<p><a href="/sports/league/' + t.leagueId + '">← ' + esc(d.league.sport.emoji) + " " + esc(d.league.name) + '</a></p><h1>🏆 ' + esc(t.name) + '</h1><p class="dim">' + esc(t.status) + " · " + t.entrants.length + " entrants</p>" +
+		(t.description ? '<div class="box">' + esc(t.description) + "</div>" : "");
+	if (t.champion) h += '<div class="scorebug">Champion: <b>' + esc(t.championLabel || t.champion) + "</b></div>";
 	for (const r of Object.keys(rounds).sort()) h += "<h2>Round " + r + "</h2>" + rounds[r].map((m) => '<div class="box">' + (m.seedA ? '<span class="dim small">#' + m.seedA + "</span> " : "") + matchLine(m) + (m.seedB ? ' <span class="dim small">(#' + m.seedB + ")</span>" : "") + "</div>").join("");
-	h += "<h2>Seeds</h2><p>" + t.entrants.map((e) => "#" + e.seed + " " + esc(e.key)).join(" · ") + "</p>";
+	h += "<h2>Seeds</h2><p>" + t.entrants.map((e) => "#" + e.seed + " " + avs(e.players) + esc(e.label)).join(" · ") + "</p>";
 	if (d.prizes.length) h += "<h2>Prizes</h2>" + d.prizes.map((p) => '<div class="box"><b>' + esc(p.name) + "</b>" + (p.amount ? " · " + usd(p.amount) : "") + (p.awardedAt ? ' <span class="dim small">awarded</span>' : (d.access.commissioner ? ' <button class="btn" data-tpaward="' + p.id + '">Award to the champion</button>' : "")) + "</div>").join("");
 	if (d.access.commissioner) h += '<div class="box"><h3 style="margin-top:0">League tools</h3>' +
+		'<div class="grid2"><div class="field"><label>Name</label><input id="te-name" value="' + esc(t.name) + '"></div><div class="field"><label>&nbsp;</label><button class="btn" id="te-save">Save name & description</button></div></div>' +
+		'<div class="field"><label>Description</label><textarea id="te-desc" rows="3">' + esc(t.description) + "</textarea></div>" +
 		'<div class="grid2"><div class="field"><label>Prize name</label><input id="tp-name"></div><div class="field"><label>Equicoins (optional)</label><input id="tp-amt" type="number" min="0" placeholder="$"></div></div>' +
-		'<div class="field"><label>Description</label><input id="tp-desc"></div><button class="btn" id="tp-create">Attach prize</button> ' +
+		'<div class="field"><label>Prize description</label><input id="tp-desc"></div><button class="btn" id="tp-create">Attach prize</button> ' +
 		(t.status !== "closed" ? '<button class="btn danger" id="tp-close">Close tournament</button>' : "") + "</div>";
 	main.innerHTML = h;
 	const tc = $("#tp-create");
 	if (tc) tc.onclick = async () => { const amt = $("#tp-amt").value; await act(() => api("prizeCreate", { tournamentId: id, name: $("#tp-name").value, description: $("#tp-desc").value, amountCents: amt ? Math.round(Number(amt) * 100) : undefined }), "Prize attached."); renderTournament(id); };
+	const te = $("#te-save");
+	if (te) te.onclick = async () => { await act(() => api("tournamentEdit", { id, name: $("#te-name").value, description: $("#te-desc").value }), "Saved."); renderTournament(id); };
 	const tx = $("#tp-close");
 	if (tx) tx.onclick = async () => { await act(() => api("closeTournament", { id }), "Closed."); renderTournament(id); };
 	document.querySelectorAll("[data-tpaward]").forEach((b) => b.onclick = async () => { await act(() => api("prizeAward", { id: b.dataset.tpaward }), "Prize awarded."); renderTournament(id); });
@@ -354,10 +667,12 @@ async function renderTournament(id) {
 	const parts = location.pathname.split("/").filter(Boolean);
 	try {
 		if (parts[1] === "match") await renderMatch(parts[2]);
-		else if (parts[1] === "player") await renderPlayer(decodeURIComponent(parts[2]));
 		else if (parts[1] === "tournament") await renderTournament(parts[2]);
-		else await renderDashboard();
-	} catch (e) { $("#main").innerHTML = '<p class="err">' + esc(e.message) + "</p>"; }
+		else if (parts[1] === "player") await renderPlayer(null, decodeURIComponent(parts[2] || ""));
+		else if (parts[1] === "league" && parts[3] === "player") await renderPlayer(parts[2], decodeURIComponent(parts[4] || ""));
+		else if (parts[1] === "league") await renderLeague(parts[2]);
+		else await renderDirectory();
+	} catch (e) { $("#main").innerHTML = headerBar("sports") + '<p class="err">' + esc(e.message) + "</p>"; }
 })();
 </script>
 </body>

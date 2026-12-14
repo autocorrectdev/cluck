@@ -7,9 +7,9 @@
 // like them, are bundle-verified only in this sandbox (no live Postgres).
 import { describe, expect, test } from "bun:test";
 import {
-	applyPoints, bracketPlan, canGiveAward, commissionerRole, computeStandings, CUSTOM_BET_AUTOS, doublesPartners, gameWinner,
-	gamesNeeded, headToHead, ladderAfter, matchWinnerSide, nemesisOf, nextSlot, poolPayouts, PROPS, refundOutcomes,
-	replayLadder, resolveAccess, seedOdds, seedOrder, splitEvenly, startScore, teamKey, validateGames, woodenSpoon,
+	applyPoints, awardImagePath, bettingOpenFor, bracketPlan, canGiveAward, canViewLeague, commissionerRole, computeStandings, CUSTOM_BET_AUTOS, defaultColorFor, doublesPartners, gameWinner,
+	gamesNeeded, headToHead, impliedPercents, isHexColor, isLeagueCommissioner, ladderAfter, marketKeyOf, matchWinnerSide, nemesisOf, nextSlot, playerColor, playerStats, poolPayouts, PROPS, refundOutcomes,
+	replayLadder, resolveAccess, seedOdds, seedOrder, seedPercents, slugVoteKey, sportInfo, splitEvenly, startScore, teamKey, validateGames, woodenSpoon,
 	type GameScore, type ResultRow,
 } from "../src/league-math";
 import { GRANTABLE, PERMISSIONS, RANK, allows, isAssignableRole, isStaffRole, mayRun } from "../src/staff-permissions";
@@ -300,8 +300,9 @@ describe("the league role", () => {
 	});
 	// the gates a pure function can't reach: the panel page and its API
 	// refuse non-staff roles in server.ts/admin.ts, and league.ts takes
-	// its commissioner flag from commissionerRole — pin the wiring in the
-	// source so a future `!!viewer.role` can't quietly reopen them
+	// its per-league commissioner flag from isLeagueCommissioner — pin
+	// the wiring in the source so a future `!!viewer.role` can't quietly
+	// reopen them
 	test("the panel gates and the league wiring use the role helpers (source check)", async () => {
 		const read = (name: string) => Bun.file(new URL(`../src/${name}`, import.meta.url)).text();
 		const server = await read("server.ts");
@@ -311,7 +312,163 @@ describe("the league role", () => {
 		expect(admin).toContain("if (!isAssignableRole(role))");
 		expect(admin).toContain("!isStaffRole(viewer?.role)");
 		const league = await read("league.ts");
-		expect(league).toContain("isAdmin: commissionerRole(viewer.role)");
-		expect(league).not.toContain('viewer.role === "admin"');
+		expect(league).toContain("isLeagueCommissioner({");
+		// inside leagueAccess itself, the role may only enter through the
+		// helper (needLeagueCreator's own admin check for creating a
+		// league is instance-level and lives elsewhere in the file)
+		const accessFn = league.slice(league.indexOf("export async function leagueAccess"), league.indexOf("const needViewer"));
+		expect(accessFn).toContain("isLeagueCommissioner({");
+		expect(accessFn).not.toContain('viewer.role === "admin"');
+	});
+});
+
+describe("multi-league: per-league commissioners and public viewing", () => {
+	test("root and admins run every league; the league role only where it operates", () => {
+		expect(isLeagueCommissioner({ isRoot: true, role: null, isOperator: false })).toBe(true);
+		expect(isLeagueCommissioner({ isRoot: false, role: "admin", isOperator: false })).toBe(true);
+		expect(isLeagueCommissioner({ isRoot: false, role: "league", isOperator: true })).toBe(true);
+		// the role without the listing, and the listing without the role, are both nothing
+		expect(isLeagueCommissioner({ isRoot: false, role: "league", isOperator: false })).toBe(false);
+		expect(isLeagueCommissioner({ isRoot: false, role: null, isOperator: true })).toBe(false);
+		expect(isLeagueCommissioner({ isRoot: false, role: "moderator", isOperator: true })).toBe(false);
+		expect(isLeagueCommissioner({ isRoot: false, role: "support", isOperator: true })).toBe(false);
+	});
+	test("public leagues are viewable by anyone; private ones only by their people", () => {
+		expect(canViewLeague({ isPublic: true, allowed: false })).toBe(true);
+		expect(canViewLeague({ isPublic: false, allowed: false })).toBe(false);
+		expect(canViewLeague({ isPublic: false, allowed: true })).toBe(true);
+		expect(canViewLeague({ isPublic: true, allowed: true })).toBe(true);
+	});
+	test("two leagues' standings are computed from separate result sets", () => {
+		const leagueA = [R("a", "b", G([11, 5], [11, 5], [11, 5]), "a")];
+		const leagueB = [R("a", "b", G([5, 11], [5, 11], [5, 11]), "b"), R("a", "b", G([5, 11], [5, 11], [5, 11]), "b")];
+		expect(computeStandings(leagueA).get("a")).toMatchObject({ played: 1, won: 1 });
+		expect(computeStandings(leagueB).get("a")).toMatchObject({ played: 2, won: 0 });
+		expect(computeStandings(leagueB).get("b")).toMatchObject({ played: 2, won: 2 });
+	});
+});
+
+describe("the sport setting", () => {
+	test("the Ping Pong preset carries its format; a custom sport gets the generic one", () => {
+		expect(sportInfo("Ping Pong")).toMatchObject({ emoji: "🏓", bestOf: 5, pointsToWin: 11, custom: false });
+		expect(sportInfo("ping pong").custom).toBe(false);
+		expect(sportInfo("")).toMatchObject({ name: "Ping Pong", custom: false });
+		expect(sportInfo(null).name).toBe("Ping Pong");
+		expect(sportInfo("Pickleball")).toMatchObject({ name: "Pickleball", bestOf: 5, pointsToWin: 11, custom: true });
+	});
+});
+
+describe("custom vote types", () => {
+	test("keys slug from titles", () => {
+		expect(slugVoteKey("Best Serve!")).toBe("best_serve");
+		expect(slugVoteKey("Biggest Meltdown")).toBe("biggest_meltdown");
+		expect(slugVoteKey("  ---  ")).toBe("vote");
+		expect(slugVoteKey("MVP")).toBe("mvp");
+	});
+});
+
+describe("player colors", () => {
+	test("hex validation, distinct roster defaults, stored pick wins", () => {
+		expect(isHexColor("#1d9bf0")).toBe(true);
+		expect(isHexColor("1d9bf0")).toBe(false);
+		expect(isHexColor("#12345")).toBe(false);
+		expect(isHexColor("red")).toBe(false);
+		const defaults = new Set(Array.from({ length: 12 }, (_, i) => defaultColorFor(i)));
+		expect(defaults.size).toBe(12);
+		expect(playerColor("#FF0000", 3)).toBe("#ff0000");
+		expect(playerColor(null, 3)).toBe(defaultColorFor(3));
+		expect(playerColor("junk", 0)).toBe(defaultColorFor(0));
+	});
+});
+
+describe("betting markets: keys, open state, implied percentages", () => {
+	test("a bet's market key", () => {
+		expect(marketKeyOf({})).toBe("winner");
+		expect(marketKeyOf({ prop_key: "sweep" })).toBe("prop:sweep");
+		expect(marketKeyOf({ custom_bet_id: "42" })).toBe("custom:42");
+		expect(marketKeyOf({ prop_key: "sweep", custom_bet_id: "42" })).toBe("custom:42");
+	});
+	test("a market takes bets only while scheduled, unclosed at both levels", () => {
+		const base = { status: "scheduled", matchClosed: false, closures: new Set<string>() };
+		expect(bettingOpenFor(base, "winner")).toBe(true);
+		expect(bettingOpenFor({ ...base, status: "live" }, "winner")).toBe(false);
+		expect(bettingOpenFor({ ...base, matchClosed: true }, "winner")).toBe(false);
+		expect(bettingOpenFor({ ...base, closures: new Set(["prop:sweep"]) }, "prop:sweep")).toBe(false);
+		expect(bettingOpenFor({ ...base, closures: new Set(["prop:sweep"]) }, "winner")).toBe(true);
+	});
+	test("implied percentages are pool shares and always sum to 100", () => {
+		expect(impliedPercents([300, 100])).toEqual([75, 25]);
+		expect(impliedPercents([1, 1, 1])).toEqual([34, 33, 33]);
+		expect(impliedPercents([0, 0])).toBeNull();
+		for (const amounts of [[7, 13, 29], [100, 1], [3, 3, 3, 3, 3]]) {
+			const pct = impliedPercents(amounts)!;
+			expect(pct.reduce((s, n) => s + n, 0)).toBe(100);
+		}
+	});
+	test("the opening line favours the higher seed and sums to 100", () => {
+		const pct = seedPercents(0, 3, 4);
+		expect(pct[0]! + pct[1]!).toBe(100);
+		expect(pct[0]).toBeGreaterThan(pct[1]!);
+	});
+});
+
+describe("the full player stat line", () => {
+	const results = [
+		R("a", "b", G([11, 5], [11, 5], [11, 5]), "a"),
+		R("a", "c", G([11, 9], [9, 11], [11, 9], [11, 7]), "a"),
+		R("b", "a", G([11, 1], [11, 1], [11, 1]), "b"),
+		R("a", "b", G([11, 2], [11, 2], [11, 2]), "a"),
+		R("c", "a", G([3, 11], [3, 11], [3, 11]), "a"),
+	];
+	test("points, average, differential, streaks and the recent log", () => {
+		const s = playerStats(results, "a");
+		expect(s).toMatchObject({ played: 5, won: 4, lost: 1, gamesWon: 12, gamesLost: 4 });
+		expect(s.pointsFor).toBe(144); // 33 + 42 + 3 + 33 + 33 across the five matches
+		expect(s.pointsAgainst).toBe(99);
+		expect(s.pointDiff).toBe(45);
+		expect(s.avgPointsPerGame).toBe(9); // 144 points over 16 games
+		expect(s.streak).toBe(2); // lost to b, then won twice
+		expect(s.longestWinStreak).toBe(2);
+		expect(s.recent.length).toBe(5);
+		expect(s.recent[0]).toMatchObject({ opponentKey: "c", won: true }); // newest first
+		expect(s.recent[4]).toMatchObject({ opponentKey: "b", won: true });
+	});
+	test("a player with no games gets an empty line", () => {
+		expect(playerStats(results, "zzz")).toMatchObject({ played: 0, pointsFor: 0, longestWinStreak: 0, recent: [] });
+	});
+});
+
+describe("award pictures", () => {
+	test("a definition's picture lives at its public path", () => {
+		expect(awardImagePath("123")).toBe("/public/league-award/123");
+	});
+});
+
+describe("the new league wiring (source checks)", () => {
+	test("home links, per-league gates, outsider betting and the controls tab", async () => {
+		const read = (name: string) => Bun.file(new URL(`../src/${name}`, import.meta.url)).text();
+		const sports = await read("sports.html");
+		const betting = await read("betting.html");
+		expect(sports).toContain('href="/home"');
+		expect(betting).toContain('href="/home"');
+		// the league title follows the sport setting, never a hard-coded sport
+		expect(sports).toContain("L.sport.emoji");
+		expect(sports).not.toContain('"🏓 " + esc(d.name)');
+		const league = await read("league.ts");
+		// outsider bets: only a public league with the toggle on, checked in placeBet
+		expect(league).toContain("access.isPublic && access.outsiderBetting");
+		// betting controls are commissioner-gated, in the betting API
+		expect(league).toContain("controls: async (b)");
+		expect(league).toContain("marketVoid: async (b)");
+		// commissioner actions carry a league id end to end
+		expect(league).toContain("needCommissioner(viewer, leagueId)");
+		// the league bio is stored whole — no slice on the bio path
+		const bioAt = league.indexOf("setBio: async");
+		expect(league.slice(bioAt, bioAt + 400)).not.toContain("slice(");
+		const schema = await read("schema.sql");
+		expect(schema).toContain("create table if not exists leagues");
+		expect(schema).toContain("create table if not exists league_operators");
+		expect(schema).toContain("outsider_betting boolean not null default false");
+		expect(schema).toContain("show_biggest_bets boolean not null default false");
 	});
 });

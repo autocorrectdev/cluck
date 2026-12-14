@@ -2403,3 +2403,115 @@ create table if not exists league_prizes (
 );
 create index if not exists league_prizes_tournament_idx on league_prizes (tournament_id, id);
 create index if not exists league_prizes_match_idx on league_prizes (match_id, id);
+
+-- the league role additions (Dec 13): player colors, vote types as data,
+-- award pictures, and per-market betting controls. (The sport setting
+-- lives on the leagues table below, per league.)
+alter table league_players add column if not exists color text;
+alter table league_matches add column if not exists betting_closed boolean not null default false;
+-- one row per market the league has closed by hand (market keys are
+-- league-math's: "winner", "prop:<key>", "custom:<id>")
+create table if not exists league_market_closures (
+	match_id bigint not null references league_matches (id) on delete cascade,
+	market_key text not null,
+	closed_by bigint,
+	created_at timestamptz not null default now(),
+	primary key (match_id, market_key)
+);
+-- vote categories are data, not code: the two built-ins seed here, the
+-- league adds its own from the commissioner panel
+create table if not exists league_vote_defs (
+	id bigint primary key,
+	key text not null unique,
+	title text not null,
+	builtin boolean not null default false,
+	creator_id bigint,
+	created_at timestamptz not null default now()
+);
+insert into league_vote_defs (id, key, title, builtin) values (1, 'mvp', 'MVP', true), (2, 'trash_talk', 'Best Trash Talk', true)
+	on conflict (key) do nothing;
+alter table league_vote_windows add column if not exists def_id bigint references league_vote_defs (id) on delete set null;
+-- windows used to be limited to the two built-in keys by a check; the def
+-- table is the list now (same widening pattern as users_verified_type_check)
+do $$ begin
+	if exists (select 1 from pg_constraint where conname = 'league_vote_windows_award_check') then
+		alter table league_vote_windows drop constraint league_vote_windows_award_check;
+	end if;
+end $$;
+-- an award definition's uploaded picture (bytes in the row, served by
+-- league.ts at /public/league-award/<id>); the emoji glyph is the fallback
+alter table league_award_defs add column if not exists image_mime text;
+alter table league_award_defs add column if not exists image_data bytea;
+
+-- multi-league (Dec 13): the instance hosts many leagues. The old single
+-- league (league_meta id 1) becomes league 1, "League 1";
+-- every league table gains a league_id pointing at it. Leagues are
+-- PUBLIC by default (anyone on the instance can view their stats and
+-- their markets in aggregate); an operator can flip a league private,
+-- which hides it from non-members entirely. The two betting toggles are
+-- per league and default off: outsider betting (non-members may wager
+-- on a public league) and showing the biggest-bets list publicly.
+create table if not exists leagues (
+	id bigint primary key,
+	name text not null,
+	sport text,
+	public boolean not null default true,
+	outsider_betting boolean not null default false,
+	show_biggest_bets boolean not null default false,
+	created_by bigint references users (id) on delete set null,
+	created_at timestamptz not null default now()
+);
+insert into leagues (id, name) values (1, 'League 1') on conflict (id) do nothing;
+-- the league's bio/about text: plain text, deliberately uncapped —
+-- no length check in the app, the column takes whatever the league writes
+alter table leagues add column if not exists bio text not null default '';
+-- one-time carry-over of the old league's name (schema_steps-guarded, so
+-- a later rename in the new UI is never overwritten on restart)
+do $$ begin
+	if not exists (select 1 from schema_steps where name = 'league_meta_to_leagues') then
+		update leagues l set name = m.name from league_meta m where m.id = 1 and l.id = 1;
+		insert into schema_steps (name) values ('league_meta_to_leagues');
+	end if;
+end $$;
+alter table league_members add column if not exists league_id bigint not null default 1 references leagues (id) on delete cascade;
+alter table league_players add column if not exists league_id bigint not null default 1 references leagues (id) on delete cascade;
+alter table league_tournaments add column if not exists league_id bigint not null default 1 references leagues (id) on delete cascade;
+alter table league_tournaments add column if not exists description text not null default '';
+alter table league_matches add column if not exists league_id bigint not null default 1 references leagues (id) on delete cascade;
+alter table league_award_defs add column if not exists league_id bigint not null default 1 references leagues (id) on delete cascade;
+alter table league_vote_defs add column if not exists league_id bigint not null default 1 references leagues (id) on delete cascade;
+alter table league_vote_windows add column if not exists league_id bigint not null default 1 references leagues (id) on delete cascade;
+alter table league_prizes add column if not exists league_id bigint not null default 1 references leagues (id) on delete cascade;
+alter table league_awards add column if not exists league_id bigint references leagues (id) on delete cascade;
+create index if not exists league_members_league_idx on league_members (league_id);
+create index if not exists league_players_league_idx on league_players (league_id);
+create index if not exists league_matches_league_idx on league_matches (league_id, status);
+create index if not exists league_tournaments_league_idx on league_tournaments (league_id, id desc);
+-- membership and roster rows are per league now: the primary keys widen
+-- from (user_id) to (league_id, user_id), once (guarded on the key still
+-- being the single-column one)
+do $$ begin
+	if (select count(*) from pg_constraint c join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any (c.conkey)
+			where c.conname = 'league_members_pkey' and c.contype = 'p') = 1 then
+		alter table league_members drop constraint league_members_pkey;
+		alter table league_members add primary key (league_id, user_id);
+	end if;
+	if (select count(*) from pg_constraint c join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any (c.conkey)
+			where c.conname = 'league_players_pkey' and c.contype = 'p') = 1 then
+		alter table league_players drop constraint league_players_pkey;
+		alter table league_players add primary key (league_id, user_id);
+	end if;
+end $$;
+-- per-league operators: with the league staff role, an operator runs
+-- that league (and no other). Root @a and instance admins run them all.
+create table if not exists league_operators (
+	league_id bigint not null references leagues (id) on delete cascade,
+	user_id bigint not null references users (id) on delete cascade,
+	added_by bigint references users (id) on delete set null,
+	created_at timestamptz not null default now(),
+	primary key (league_id, user_id)
+);
+-- the family league's operator account, when it exists (cole, Dec 13)
+insert into league_operators (league_id, user_id)
+	select 1, id from users where screen_name = 'DFPP' and instance is null
+	on conflict do nothing;

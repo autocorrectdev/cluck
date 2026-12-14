@@ -2039,3 +2039,238 @@ Places audited and left alone, with the reason:
   files), and the 20 old files were backed up under
   `backups/league-role-<timestamp>/`. The rollback block is the
   established per-file pattern and was not force-triggered.
+
+
+# Multi-league, public sports, and the betting upgrade — build report (appended Dec 13)
+
+Cole's evening additions, all folded into the SAME package as the
+league role above: `update-cluck-league-role.sh` now carries 22 payload
+files (the role's 20, plus the rewritten `src/sports.html` and
+`src/betting.html`). One package, as ordered. Nothing pushed or
+deployed; no live Postgres in this sandbox, so — like the builds
+above — the SQL was written idempotently and bundle/test-verified
+only. First live run is the NAS install.
+
+## The model change: many leagues, public by default
+
+- **A `leagues` table** (id, name, sport, public, outsider_betting,
+  show_biggest_bets, bio, created_by). Every league table gained a
+  `league_id`: members, players, tournaments, matches, award defs,
+  vote defs, vote windows, prizes, awards. Bets, custom markets and
+  market closures scope through their match. The member/player primary
+  keys widened from `(user_id)` to `(league_id, user_id)` in a
+  pg_constraint-guarded do-block (runs once, skips itself after).
+- **Migration:** the old single league becomes league 1. Its name is
+  carried from `league_meta` exactly once (schema_steps-guarded, so a
+  later rename is never overwritten on restart); `league_meta` is
+  legacy now and nothing reads it. All pre-existing rows default to
+  league 1. If an account named **@DFPP** exists, it is seeded as
+  league 1's operator (insert-select, on conflict do nothing).
+- **Public viewing (the privacy rule, stated plainly):** a league is
+  PUBLIC by default — any signed-in account can open the Sports tab,
+  browse the directory, and view a public league's games, tournaments,
+  standings and player stats. An operator can flip the league PRIVATE
+  at any time: then it vanishes from the directory for non-members and
+  every read answers with the old data-free denial ("This league is
+  private…"), page and API alike. The family league starts public;
+  cole can flip it.
+- **Participation stays per-league:** playing, voting and wagering
+  need membership in THAT league (allowlist + affiliation, unchanged),
+  except where the outsider-betting toggle says otherwise (below).
+- **Commissioner is now per-league** (`league-math.isLeagueCommissioner`):
+  root @a and instance admins run every league; an account with the
+  **league role** runs exactly the leagues where it is on the
+  **operator list** (`league_operators`). The rule is conjunctive —
+  role without listing is nothing, listing without the role is
+  nothing. Operators are managed per league in League settings.
+- **Creating a new league** is root/admin only (the Sports directory
+  shows the form to them alone); the creator is recorded as the new
+  league's first operator and its built-in vote types are seeded.
+
+## The Sports tab is a directory
+
+`/sports` is now a league directory: leagues grouped by sport, each
+card with sport, name, bio snippet, player count, games played, live
+count, and the latest finished tournament with its champion.
+"Your leagues" (member/player/operator/commissioner) surfaces first.
+Private leagues appear only for their own people. A league's home is
+`/sports/league/<id>`; match and tournament URLs are unchanged (the
+league is read off the row), player profiles are
+`/sports/league/<id>/player/<handle>` with the bare
+`/sports/player/<handle>` route kept, resolving to the player's first
+league.
+
+## Per-league settings (League settings tab, operators only)
+
+- **Sport type:** presets + custom. Only Ping Pong is a preset
+  (🏓, best of 5, games to 11); any other name is a custom sport with
+  the same generic format defaults. The sport drives the header
+  emoji/name, the league title (a league still carrying its
+  sport-derived default name — `Family <Sport> League` — is renamed
+  with the sport; a hand-renamed league keeps its name), the
+  match-post title emoji, and match/tournament creation defaults.
+  Nothing in the UI hard-codes "ping pong" except the preset itself.
+- **Bio:** the league's about text. **No character limit** (cole,
+  Dec 13, 19:53): the setBio action stores the text whole — no slice,
+  no length check; the column is plain `text`. Other fields keep
+  their caps.
+- **Visibility toggle** (public/private, above).
+- **Outsider betting toggle** (default OFF): on a PUBLIC league, any
+  signed-in account may place bets (normal escrow/settlement). Off =
+  members only. A private league never takes outsider bets regardless
+  — enforced server-side in placeBet, which re-derives the league from
+  the match and checks `member || (public && outsiderBetting)`.
+- **Biggest-bets toggle** (default OFF): when on, the league's public
+  pages and the Betting tab carry a "Biggest bets" list (bettor,
+  market, side, amount, status; top 10 by amount). When off, public
+  views stay aggregate-only. Turning it on makes bettor identities and
+  stakes public for that league — the operator's explicit call.
+
+## Public betting, Kalshi-style
+
+- A public league's markets are publicly viewable in aggregate: the
+  question, both sides, **implied probability** per side, total pool
+  as volume, and market state. Bettor identities/stakes are never in
+  the aggregate payload (pools are computed from amounts grouped by
+  side; the bettor leaderboard is members-only even in public
+  leagues, and a player's betting record is visible only to the
+  player and league members). Private leagues' betting is hidden
+  entirely — the visibility toggle governs betting too.
+- **Implied % conversion:** a side's percentage is its share of the
+  pool (`side stake / total pool × 100`), rounded by largest
+  remainder so the sides sum to exactly 100 (`league-math.impliedPercents`).
+  Before any money is in, the winner market shows the **opening
+  line**: the ladder-seeded odds expressed as a percentage split of
+  the seeds' strengths (`seedPercents`), labelled "opening line" in
+  the UI. Decimal odds are still in the payload for the match page.
+- **Layout:** market cards on the Betting tab and on a league's
+  Betting tab (in /sports) and match pages: question phrased as a
+  question ("Will @dad beat @cole?"), headline number = the leading
+  side's implied %, both sides priced as % with bars, volume in
+  Equicoins (the pages' existing $ formatting), state/result chips.
+  Non-members on a public league see the same cards read-only, with a
+  members-only note where the bet button would be.
+- A probability-over-time sparkline was considered and **skipped**:
+  bet timestamps exist, but the chart wasn't worth the package risk;
+  noted here per the brief.
+
+## Betting controls (Betting tab → League controls, operators only)
+
+- Every control is server-side commissioner-checked against the
+  match's league (`marketClose`/`marketOpen`/`marketVoid`, the
+  `controls` payload, and the shared custom-market functions).
+- Create a custom market on any match straight from the tab (pick
+  match, question, sides, optional auto-settle) — no match-page trip.
+- Close/reopen betting per match (all markets: `league_matches.betting_closed`)
+  or per market (`league_market_closures`, keys `winner` / `prop:<key>`
+  / `custom:<id>`); void a market (open stakes refunded, market
+  closed); settle manual custom markets on finished matches.
+- Overview: open money total, per-market pools, and who bet what
+  (bettor, market, side, amount, status, payout) — members'-eyes data
+  that only reaches commissioners here.
+- **No tournament required — verified, not assumed:** winner pools and
+  props were already implicit per scheduled match in `poolsForMatch`
+  (nothing in pool creation, placement or settlement references
+  `tournament_id`); placeBet now additionally enforces the closure
+  state per market. A standalone league-created game takes the full
+  market set, and the Betting tab lists standalone and tournament
+  matches together.
+
+## Votes are data; awards can have pictures
+
+- **Custom vote types:** `league_vote_defs` per league; MVP and Best
+  Trash Talk are seeded built-ins (league 1 via schema, new leagues at
+  creation). Operators create types (title → slug key, collisions get
+  `_2`, `_3`…), open/close windows against any def; members vote once,
+  changeable until close; tallies hidden until close; at close the
+  winner gets the award under the def's title in their trophy case.
+  The old `league_vote_windows.award` check constraint is dropped
+  (guarded) — the def table is the list now.
+- **Award pictures:** an operator uploads a picture per award
+  definition (raw-body POST to `/sports/api/awardImage/<defId>`,
+  CSRF-checked like the JSON API, commissioner-checked against the
+  def's league). Constraints mirror branding.ts: PNG/JPEG/WebP magic
+  bytes, raster only, 2 MB cap; bytes live in the def row
+  (`image_data bytea`). Served at `/public/league-award/<defId>` by an
+  exact route in server.ts placed above the /public/ folder handler —
+  the godmode-badge lesson (the folder handler rejects extensionless
+  names). Instances reference the definition, so replacing a picture
+  updates the trophy case, award lists and announcements everywhere;
+  the emoji glyph remains the fallback.
+
+## Tabs, strip, avatars, colors, stat lines
+
+- **Tab redesign:** /sports league view tabs — Dashboard, Matches,
+  Players, Tournaments, Awards & Prizes, Votes, Betting, League
+  settings (operators only, hidden otherwise) — and /betting tabs —
+  Open markets, My Bets, Leaderboard, League controls (operators
+  only). Tab state is the URL hash, with a hashchange listener, the
+  way admin.html routes. Admin-console patterns reused: the pill tab
+  bar with the active tab filled (admin's `data-tab` button groups),
+  section `.box` panels, `.table`-style th/td tables, pill chips, and
+  the toast. The Home link sits in a header bar on both pages,
+  mirroring perks.html's `← Back to {{instance}}` → /home pattern (the
+  other consoles have no home route; the league pages now do:
+  `← Home` → /home, next to Sports/Betting links).
+- **Score/bet strip:** slim strip at the top of /sports league pages
+  and /betting: live games with current score, next fixtures, and the
+  biggest open pool, linking to match pages. **Pages-only, decided:**
+  a home-timeline strip for members was NOT built — tidy.ts injects
+  CSS/JS into X's client, and bolting a data-fed strip onto the
+  timeline risks breaking the client for everyone (and can't be
+  verified in this sandbox); the strip ships where it can be checked,
+  on the league's own pages. Non-members never see a private league's
+  strip (the data rides the per-league payloads, which are gated).
+- **Avatars:** player profile pictures (existing `avatar_url`)
+  face-off style on game rows, strip, dashboard, bracket and seeds;
+  doubles show both partners.
+- **Player colors:** hex on the player record (`league_players.color`),
+  set by the player in their profile editor or by the league in
+  settings; validated server-side (`isHexColor`); distinct roster
+  defaults by joining order. Used as the accent (border/bar/button
+  tint — never body-text background) in the scorekeeper buttons, the
+  strip/scorebug side, match cards, bracket entries and the tale of
+  the tape. Doubles partners keep their own colors.
+- **Player stat line (X-style), all derived:** matches W/L and win %,
+  games W/L, points for/against, average points per game, point
+  differential, current and longest streaks, tournament history
+  (entries, titles, finals, best finish per event), and a game-by-game
+  recent log (`league-math.playerStats`). Singles and doubles lines
+  stay separate; the doubles line aggregates the player's team
+  standings. Public within the instance as league stats; the player's
+  betting record and profile editing stay owner/member-only.
+- **Tournament descriptions:** plain text on the tournament
+  (set at creation, editable after via `tournamentEdit`), shown in
+  the bracket header and the league's tournament list; 2000-char cap,
+  escaped like all user text here. (The uncapped field is the league
+  bio, not this.)
+
+## Tests
+
+- `bun run test:unit` — **453 pass / 6 skip / 2 fail** against the
+  439 / 6 / 2 league-role baseline (+14, zero regressions; the 2 fails
+  are the same pre-existing oauth network timeouts). New coverage in
+  `scripts/test-league.ts`: the per-league commissioner matrix
+  (role×operator, moderator excluded), public/private view rule,
+  two-league standings separation at the math level, sport presets,
+  vote-key slugs, color validation/defaults, market keys + open-state
+  matrix, implied % summing to 100 and the opening line favouring the
+  higher seed, the full stat line (points/average/differential/
+  streaks/recent log), the award image path, and source checks pinning
+  the new wiring (home links on both pages, sport-driven title,
+  placeBet's outsider gate, commissioner-gated controls, bio stored
+  without a slice, schema toggles defaulting off). The league-role
+  source check was re-pinned to the isLeagueCommissioner wiring.
+- Inline-script parse checks on sports.html, betting.html and
+  admin.html pass; `bun build src/server.ts --target=bun` passes.
+- NOT runtime-tested: no live Postgres/Docker in this sandbox. The
+  DB-level behaviours the brief asked tests for (two leagues
+  coexisting in one database, a non-member betting in league B being
+  refused while viewing its stats, the private toggle hiding a league
+  from a live directory query, an outsider bet landing when the toggle
+  is on) are enforced by construction — every query is league-scoped
+  and every action re-checks that league's access — and are pinned at
+  the pure-function level above; they were not executed against a
+  database here. First live run is the NAS install; watch: schema
+  migration on the existing league tables, @DFPP operating league 1,
+  and one outsider-bet attempt with the toggle off and on.
