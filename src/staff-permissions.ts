@@ -10,6 +10,17 @@ import { settings } from "./settings";
 
 export type Role = "admin" | "moderator" | "support";
 export const RANK: Record<Role, number> = { support: 1, moderator: 2, admin: 3 };
+
+// The league role (league.ts) is deliberately NOT a staff role: it is in
+// no rank, no permission and no GRANTABLE list, so every check in this
+// file answers no for it. It exists so an account can run the family
+// league (commissioner rights there, and only there) without holding
+// any power in this panel. Anything that means "staff" must go through
+// isStaffRole, never `role is not null` / `!!role` — those would hand a
+// league account whatever the check guards.
+export const isStaffRole = (role: string | null | undefined): boolean => role === "admin" || role === "moderator" || role === "support";
+// the roles an admin may put on an account: the staff roles, none, or league
+export const isAssignableRole = (role: string | null): boolean => role === null || isStaffRole(role) || role === "league";
 // the roles an admin can give or take permissions from
 export const GRANTABLE = ["moderator", "support"] as const;
 export type GrantableRole = (typeof GRANTABLE)[number];

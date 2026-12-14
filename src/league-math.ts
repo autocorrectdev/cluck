@@ -208,7 +208,13 @@ export type AccessInput = {
 
 export type Access = { allowed: boolean; commissioner: boolean; via: string | null };
 
-// Resolution order: root/admins are commissioners; then a direct listing;
+// Who counts as the league (the commissioner) by account role: an admin,
+// or an account with the league role — a role that exists only for this
+// and carries no staff powers anywhere else (staff-permissions.ts).
+// Moderators and support are staff, but they are not the league.
+export const commissionerRole = (role: string | null | undefined): boolean => role === "admin" || role === "league";
+
+// Resolution order: root/admins/league-role accounts are commissioners; then a direct listing;
 // then affiliation — the viewer is a managed alt of a member, a member is
 // a managed alt of the viewer, or a godmode login-approver link joins the
 // viewer and a member in either direction.

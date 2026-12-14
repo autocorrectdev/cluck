@@ -1915,3 +1915,117 @@ player auto-adds the member row); other members are spectators.
   a real database. First live run is cole's NAS or the temp PC
   instance; watch the first match report + settlement and the first
   tournament advancement.
+
+# The league role — build report (appended Dec 13)
+
+Cole asked for a dedicated "league" role so the league account (@DFPP)
+can hold commissioner powers without full instance Admin. Deliverable:
+`~/workspace/your_files/cluck-league-role/update-cluck-league-role.sh`
++ `README.txt`. Payload = the 20 changed files under `src/` plus
+`scripts/make-admin.ts`; `scripts/test-league.ts` stays in the repo
+only, like earlier packages' tests. Nothing pushed or deployed.
+
+## What the role is
+
+- `users.role` gains a fourth value, **league** (label "League").
+  `src/schema.sql` widens the `users_role_check` constraint with the
+  same pg_constraint-guarded do-block pattern as `verified_type`.
+- In the league, a league-role account is a commissioner, exactly like
+  an admin: `league-math.commissionerRole(role)` (admin or league)
+  feeds `resolveAccess`'s `isAdmin` from `league.ts`. Root @a is
+  unchanged. Members, players, spectators and the access resolution
+  order are unchanged.
+- Everywhere else the role is nothing. The design rule, written into
+  `staff-permissions.ts` next to the new helpers: "staff" is always
+  `isStaffRole(role)` (admin/moderator/support) — never `!!role` or
+  `role is not null`, which would hand a league account whatever the
+  check guards. League is in no RANK (server or client), no
+  PERMISSIONS entry and not GRANTABLE, so `mayRun`/`allows` answer
+  false for it by construction.
+
+## Assigning it
+
+- Admin console: user page → Staff role dropdown → **League** (the
+  option carries a one-line explanation under the select). Only admins
+  see the dropdown, as before; `setRole` validation now goes through
+  `isAssignableRole` (staff roles, league, or none).
+- Or `bun scripts/make-admin.ts <name> league` (usage line updated).
+- The Users list filter gains a "League" option, and its "Staff"
+  filter now matches staff roles only.
+
+## The no-leak audit (every place role is checked)
+
+Checked: admin.ts, admin-tools.ts, staff-access.ts,
+staff-permissions.ts, auth.ts, superadmins.ts, superadmin.ts,
+godmode*.ts, server.ts, admin.html, and a repo-wide sweep for
+`role is not null`, `!!role`, `!viewer.role` and role enumerations.
+Places where a bare non-null role would have leaked power to a
+league account, and how each was closed:
+
+| Place | What league would have got | Fix |
+|---|---|---|
+| `server.ts` /admin page + /admin/flags.json | The panel HTML itself (served to any role) | Both gated on `isStaffRole` |
+| `server.ts` per-request `markStaff()` | The staff flag on every request → `staffViewer` visibility (below) | Only staff roles are marked |
+| `server.ts` maintenance mode | Bypass (any role carried on) | League waits like everyone else |
+| `admin.ts` `adminApi` entry | Past the "Staff only" gate (every action then denied by `mayRun`, but the gate itself was role-truthy) | Entry requires `isStaffRole` or a local superadmin |
+| `staff-access.ts` `staffViewer` | Seeing hidden posts, suspended profiles and circle posts app-wide (`role is not null` in SQL) | SQL restricted to the three staff roles |
+| `notes.ts` (3 spots) | Automatic Community Notes writing access (`role is not null`) | Staff roles enumerated in SQL |
+| `claude-mod.ts` (3 queries) | Exemption from AI moderation auto-hiding ("staff posts are only ever filed") | Queries select the role only for staff roles; league content is judged like anyone's |
+| `consoles.ts` Money Console | Full entry (economy overview, accounts, grants) via `staff = !!viewer.role` | `isStaffRole` |
+| `consoles.ts` Handles Console | The staff request queue and the staff-only marketplace actions | `isStaffRole` |
+| `consoles.ts` + `giveaways.ts` | Posting giveaways (orgs/admins only) and closing anyone's giveaway | `isStaffRole` in `canPostGiveaway` and the close flag |
+| `ratelimit.ts` (2 spots) | No post-cost charging and no API rate limits (any role skipped both) | `isStaffRole` |
+| `archive-import.ts` (2 spots) | Skipping the new-account age gate and the staff approval queue for X archive imports | `isStaffRole` |
+| `account-settings.ts`, `rest.ts` | Dodging the blocked-word suspension on renames/profile edits (staff are only refused) | `isStaffRole` |
+| `media.ts` | Skipping an upload rate limit on one INIT path | `isStaffRole` |
+| `admin-tools.ts` Security page | Listed as staff: "staff without 2FA" and the staff-sessions list | Both queries restricted to staff roles |
+| `admin-tools.ts` blockedNameAccounts | Skipped by the bulk suspension (staff protection) and flagged `staff: true` | `isStaffRole` |
+| `admin.ts` user directory | League accounts matched the "Staff" filter | "Staff" matches staff roles only; league has its own filter |
+| `admin.ts` `rankOf` | `RANK["league"]` was `undefined`, making guard comparisons accidental | `?? 0` with a comment: unranked roles rank 0 — staff can act on them, they act on nobody |
+
+Places audited and left alone, with the reason:
+
+- `staff-permissions.ts` RANK / PERMISSIONS / GRANTABLE and
+  admin.html's RANK / `can()`: league is absent from all of them, so
+  every check already answers no; admin.html's Staff permissions page
+  iterates GRANTABLE (moderator/support), so league can't be granted
+  permissions either. A comment in admin.html records that league's
+  absence from its RANK is deliberate.
+- `superadmin.ts` / `superadmins.ts` / godmode: keyed on the
+  superadmin list and `role === "admin"` by name — league never
+  matches. `superadmin.ts`'s remote-role cleanup strips league from
+  remote copies too, consistent with league.ts rejecting remote
+  accounts.
+- Explicit enumerations (`money-page.ts`, `note-appeals.ts`,
+  `consoles.ts` coin grants, `money-admin.ts`): name admin/moderator
+  directly — league excluded by construction.
+- `account-settings.ts` deactivation: staff can't deactivate; a league
+  account now CAN, like any normal account (the block was a staff
+  protection, not a power, and league is not staff).
+- `consoles.ts` business console `me`: echoes the viewer's own role
+  back for display; org powers come from org membership, not role.
+- Communities/delegation/org roles are separate systems that never
+  read `users.role`.
+
+## Tests
+
+- `bun run test:unit` — **439 pass / 6 skip / 2 fail** against the
+  434 / 6 / 2 pre-build baseline: +5 new tests, zero regressions; the
+  2 fails are the same pre-existing oauth network timeouts.
+- The new tests (in `scripts/test-league.ts`, "the league role"):
+  commissionerRole + resolveAccess wiring (league = commissioner;
+  moderator/support/plain = not, and a non-member moderator is denied
+  outright); `isStaffRole`/`isAssignableRole` (league assignable,
+  unknown roles refused); `mayRun` false for a league role across
+  panel actions at every floor (incl. setRole and settings) and
+  `allows` false for every permission; and a source check pinning the
+  server.ts/admin.ts gates and the league.ts wiring so a future
+  `!!viewer.role` can't quietly reopen them.
+- Inline-script parse checks (Bun.Transpiler) on all 10 console/league
+  pages — all parse (admin.html included).
+- `bun build src/server.ts --target=bun` — passes.
+- NOT done: no live Postgres/Docker in this sandbox, so the schema
+  constraint widening and the setRole round-trip were not run against
+  a real database; first live run is the NAS install. Watch: assign
+  League to @DFPP in the panel, confirm @DFPP can create a match and
+  that /admin gives it the client's not-found page.

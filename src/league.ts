@@ -2,7 +2,8 @@
 // living on /sports (the Sports tab) and /betting (the Betting tab).
 //
 // Permission model (cole's correction, Dec 13): the LEAGUE — the
-// commissioner, root @a or an instance admin — creates everything: games,
+// commissioner: root @a, an instance admin, or an account with the
+// league role (a role with no powers anywhere else) — creates everything: games,
 // bet markets (winner pools, props, custom markets), awards and prizes.
 // Members only view and wager. Access itself comes from the member
 // allowlist plus affiliation (league-math.resolveAccess): an affiliated
@@ -21,7 +22,7 @@ import type { Viewer } from "./auth";
 import { sql } from "./db";
 import { newId } from "./ids";
 import {
-	bracketPlan, canGiveAward, computeStandings, customBetAuto, doublesPartners,
+	bracketPlan, canGiveAward, commissionerRole, computeStandings, customBetAuto, doublesPartners,
 	gameWinner, headToHead, matchWinnerSide, nemesisOf, nextSlot, poolOdds, poolPayouts, PROPS, propDef, refundOutcomes,
 	replayLadder, resolveAccess, seedOdds, splitEvenly, startScore, teamKey, validateGames, woodenSpoon,
 	type Access, type GameScore, type ResultRow, type Side,
@@ -69,7 +70,7 @@ export async function leagueAccess(viewer: Viewer | null): Promise<LeagueAccess>
 	}
 	const access = resolveAccess({
 		isRoot: isRootViewer(viewer),
-		isAdmin: viewer.role === "admin",
+		isAdmin: commissionerRole(viewer.role),
 		viewerId: viewer.id,
 		memberIds,
 		managedBy,

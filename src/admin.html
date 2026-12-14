@@ -386,6 +386,9 @@ const csrf = (document.cookie.match(/(?:^|; )ct0=([^;]+)/) || [])[1] || "";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const annRow = (b, dis) => '<div class="row ann-row"><input data-label maxlength="30" placeholder="Label, like More" aria-label="Button label" value="' + esc(b.label) + '"' + dis + '><input data-url type="url" inputmode="url" placeholder="https://" aria-label="Button link" value="' + esc(b.url) + '"' + dis + '>' + (dis ? "" : '<button class="btn" type="button" data-remove>Remove</button>') + "</div>";
 const $ = (sel, root = document) => root.querySelector(sel);
+// league has no rank here on purpose: it is not a staff role, its holder
+// never reaches this panel (the server gates it out), and it can do
+// nothing in it — the rank map is staff only
 const RANK = { support: 1, moderator: 2, admin: 3 };
 let me = null;
 let revealIps = null;
@@ -1838,7 +1841,7 @@ const RENDER = {
 	async users(main) {
 		main.innerHTML = '<h1>Users</h1><div class="bar"><input id="q" placeholder="Search handle or name" aria-label="Search users" style="flex:1;min-width:180px">' +
 			'<select id="status" aria-label="Filter by standing"><option value="">Any standing</option><option>active</option><option>restricted</option><option>limited</option><option>suspended</option></select>' +
-			'<select id="role-filter" aria-label="Filter by role"><option value="">All users</option><option value="staff">Staff</option><option value="nonstaff">Non-staff</option><option value="admin">Admins</option><option value="moderator">Moderators</option><option value="support">Support</option></select>' +
+			'<select id="role-filter" aria-label="Filter by role"><option value="">All users</option><option value="staff">Staff</option><option value="nonstaff">Non-staff</option><option value="admin">Admins</option><option value="moderator">Moderators</option><option value="support">Support</option><option value="league">League</option></select>' +
 			HOME_SELECT +
 			'<button class="btn" id="clear-filters" type="button">Clear filters</button></div>' +
 			(can("bulkStatus") || can("bulkStrike") ? '<div class="bar" id="bulk" hidden><span class="small" id="picked"></span>' +
@@ -2627,7 +2630,7 @@ async function renderUser(main, id) {
 				'<input id="impCode" inputmode="numeric" autocomplete="one-time-code" placeholder="Two-factor code" aria-label="Two-factor code" style="flex:1;min-width:120px"><button class="btn danger" id="impGo">Sign in as them</button></div>' : "") +
 		'<label class="row" style="margin-top:14px"><input type="checkbox" id="notes-access"' + (u.notes_writer ? " checked" : "") + (canHere("setNotesAccess") ? "" : " disabled") + '>Community Notes writing access</label>' +
 		'<label class="row" style="margin-top:8px"><input type="checkbox" id="never-sensitive"' + (u.never_sensitive ? " checked" : "") + (can("setNeverSensitive") ? "" : " disabled") + '>Never mark their posts as sensitive</label>' +
-		(canHere("admin") ? '<div class="field" style="margin-top:14px"><label>Staff role</label><select id="role"><option value="">none</option>' + ["support", "moderator", "admin"].map((r) => '<option' + (u.role === r ? " selected" : "") + ">" + r + "</option>").join("") + "</select></div>" : "") +
+		(canHere("admin") ? '<div class="field" style="margin-top:14px"><label>Staff role</label><select id="role"><option value="">none</option>' + ["support", "moderator", "admin", "league"].map((r) => '<option value="' + r + '"' + (u.role === r ? " selected" : "") + ">" + (r === "league" ? "League" : r) + "</option>").join("") + '</select><p class="dim small">League runs the league (the Sports and Betting tabs) and nothing else — no panel, no staff powers.</p></div>' : "") +
 		(can("deleteUser") && !self ? '<div class="field" style="margin-top:14px"><label>Delete account (type @' + esc(u.screen_name) + ' to confirm)</label><div class="row"><input id="confirm" placeholder="' + esc(u.screen_name) + '"><button class="btn danger" id="delete">Delete forever</button></div></div>' : "") +
 		"</div>" +
 		// messages, private notes, sessions

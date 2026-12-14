@@ -18,6 +18,7 @@ import { businessActions } from "./business-admin";
 import { BizError, decideOrgHashflag, orgAudience, orgContent, orgHashflagState, orgImpersonation, orgOverview, orgProfile, saveOrgProfile, sendOrgSummary, submitOrgHashflag } from "./orgbiz";
 import { managedOrg } from "./org-manage";
 import { settings } from "./settings";
+import { isStaffRole } from "./staff-permissions";
 import { canUseAccount } from "./superadmins";
 
 const KNOWN = [BizError, MarketError, MoneyError, GiveawayError, AdError];
@@ -190,7 +191,7 @@ export async function businessApi(req: Request, viewer: Viewer | null, action: s
 // -------------------------------------------------------------- handles
 
 export async function handlesApi(req: Request, viewer: Viewer | null, action: string): Promise<Response> {
-	const staff = !!viewer?.role;
+	const staff = isStaffRole(viewer?.role);
 	return dispatch(req, viewer, action, {
 		me: async () => ({ viewer: { id: viewer!.id, screen_name: viewer!.screen_name, staff }, prices: settings().prices, balance: await balanceOf(viewer!.id) }),
 		browse: async () => {
@@ -344,7 +345,7 @@ export async function adsApi(req: Request, viewer: Viewer | null, action: string
 
 export async function moneyApi(req: Request, viewer: Viewer | null, action: string): Promise<Response> {
 	const isMoney = viewer ? await isMoneyAccount(viewer.id) : false;
-	const staff = !!viewer?.role;
+	const staff = isStaffRole(viewer?.role);
 	if (viewer && !isMoney && !staff) return Response.json({ error: "The money console is for the @money account and staff." }, { status: 403 });
 	return dispatch(req, viewer, action, {
 		me: async () => ({ isMoney, staff, screen_name: viewer!.screen_name, prices: settings().prices }),
@@ -433,7 +434,7 @@ export async function moneyApi(req: Request, viewer: Viewer | null, action: stri
 
 export async function giveawaysApi(req: Request, viewer: Viewer | null, action: string): Promise<Response> {
 	return dispatch(req, viewer, action, {
-		list: async () => ({ giveaways: await giveawayLists(viewer), canPost: viewer ? await canPostGiveaway(viewer) : false, viewer: viewer ? { screen_name: viewer.screen_name, staff: !!viewer.role } : null }),
+		list: async () => ({ giveaways: await giveawayLists(viewer), canPost: viewer ? await canPostGiveaway(viewer) : false, viewer: viewer ? { screen_name: viewer.screen_name, staff: isStaffRole(viewer.role) } : null }),
 		create: async (b) => {
 			if (!viewer) throw new GiveawayError("Sign in first.");
 			return createGiveaway(viewer, b);
@@ -444,7 +445,7 @@ export async function giveawaysApi(req: Request, viewer: Viewer | null, action: 
 		},
 		close: async (b) => {
 			if (!viewer) throw new GiveawayError("Sign in first.");
-			return closeGiveaway(viewer, String(b.id), !!viewer.role);
+			return closeGiveaway(viewer, String(b.id), isStaffRole(viewer.role));
 		},
 	}, { public: action === "list" });
 }

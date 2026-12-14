@@ -38,6 +38,7 @@ import { automodStrike } from "./moderation";
 import { blockedNameIn, blockedWordIn } from "./names";
 import { RateLimitError, chargePostCost, limitOf } from "./ratelimit";
 import { NAME_MAX, feature, hasBlockedPhrase, settings } from "./settings";
+import { isStaffRole } from "./staff-permissions";
 import { cleanText, oneLine } from "./text-clean";
 import { postLimitFor, weightedLength } from "./textlen";
 import { queueVideo, sourceFile } from "./video";
@@ -269,7 +270,7 @@ const canPost = (u: any) => !!u && u.status === "active" && !u.deactivated_at;
 // why this account can't import yet, if it can't: too new (Admin > Settings)
 async function tooNew(viewer: Viewer): Promise<string | undefined> {
 	const days = settings().archive_import.min_age_days;
-	if (viewer.role || !days) return undefined;
+	if (isStaffRole(viewer.role) || !days) return undefined;
 	const [u] = await sql`select created_at from users where id = ${viewer.id}::bigint`;
 	const from = new Date(new Date(u?.created_at ?? Date.now()).getTime() + days * 86_400_000);
 	if (from.getTime() <= Date.now()) return undefined;
@@ -612,7 +613,7 @@ async function submit(req: Request, viewer: Viewer, f: FormData | undefined): Pr
 	}
 	const options: Options = { replies: f?.get("replies") === "1", profile: f?.get("profile") === "1" };
 	// staff approve each import first, unless an admin turned that off
-	const approval = settings().archive_import.approval && !viewer.role;
+	const approval = settings().archive_import.approval && !isStaffRole(viewer.role);
 	await sql`update archive_imports set state = ${approval ? "pending" : "queued"}, options = ${JSON.stringify(options)}::text::jsonb, updated_at = now() where user_id = ${viewer.id}::bigint`;
 	if (!approval) enqueue(viewer.id);
 	return new Response(null, { status: 303, headers: { location: "/account/import" } });

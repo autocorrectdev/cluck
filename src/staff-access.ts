@@ -85,5 +85,7 @@ export const revealSuspended = (viewer: { role?: string | null }, userId: string
 };
 export const revealedSuspended = () => staffRequest.getStore()?.suspended;
 
+// staff roles only: the league role must not see hidden posts, suspended
+// profiles or circle posts through here (staff-permissions.ts)
 export const staffViewer = (viewerId: string) =>
-	staffRequest.getStore()?.staff ? sql`exists (select 1 from users staff where staff.id = ${viewerId}::bigint and staff.role is not null)` : sql`false`;
+	staffRequest.getStore()?.staff ? sql`exists (select 1 from users staff where staff.id = ${viewerId}::bigint and staff.role in ('admin', 'moderator', 'support'))` : sql`false`;

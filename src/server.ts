@@ -17,6 +17,7 @@ import { onboarding } from "./onboarding";
 import { cachedPatch, patchFile, patchText } from "./patch";
 import { clientError, recordError } from "./errors";
 import { asRequest, markStaff, setHidden, setRequestLanguage, staffGate } from "./staff-access";
+import { isStaffRole } from "./staff-permissions";
 import { backupPath, startBackups } from "./backups";
 import { startUpdateChecks } from "./update-check";
 import { memberInvitesRoute } from "./member-invites";
@@ -651,12 +652,12 @@ async function route(req: Request): Promise<Response | undefined> {
 	}
 	const steam = /^\/public\/steam\/(\d+)\/([^/]+)$/.exec(p);
 	if (steam) return steamFile(req, steam[1]!, steam[2]!, url.searchParams.has("thumb"), !!viewer);
-	if (viewer?.role && !(await staffGate(req, viewer))) markStaff();
+	if (isStaffRole(viewer?.role) && !(await staffGate(req, viewer))) markStaff();
 	// a suspended account can't sign in, so it appeals here with its password
 	if (p === "/appeal") return appealRoute(req, requestIp(req) ?? "");
 	if (p === "/account/access" && viewer?.status === "restricted") return restrictedPage(req, viewer);
 	// maintenance: staff carry on, everyone else signed in waits
-	if (viewer && !viewer.role && !isLocalSuperadminViewer(viewer) && settings().operations.maintenance) {
+	if (viewer && !isStaffRole(viewer.role) && !isLocalSuperadminViewer(viewer) && settings().operations.maintenance) {
 		if (API_PREFIX.test(p) || req.method !== "GET") return apiError(503, 130, settings().operations.message);
 		return maintenancePage();
 	}
@@ -752,7 +753,7 @@ async function route(req: Request): Promise<Response | undefined> {
 	// the admin panel: staff only; everyone else gets the client's not-found page
 	// the panel speaks of the instance's default build (Admin > Client), whatever its staff use
 	if (p.startsWith("/admin/api/")) return withClientDir(CLIENT_DIR, () => adminApi(req, p.slice("/admin/api/".length), viewer));
-	if (p === "/admin/flags.json" && viewer?.role) return Response.json(flagPickerData(null).flags);
+	if (p === "/admin/flags.json" && isStaffRole(viewer?.role)) return Response.json(flagPickerData(null).flags);
 	// a backup, for an admin's browser to save
 	if (p.startsWith("/admin/backups/") && viewer?.role === "admin" && !(await staffGate(req, viewer))) {
 		const name = p.slice("/admin/backups/".length);
@@ -761,7 +762,7 @@ async function route(req: Request): Promise<Response | undefined> {
 		await audit(viewer, "download_backup", null, { name });
 		return new Response(Bun.file(file), { headers: { "content-type": "application/octet-stream", "content-disposition": `attachment; filename="${name}"`, "cache-control": "no-store" } });
 	}
-	if ((p === "/admin" || p === "/admin/") && viewer?.role) {
+	if ((p === "/admin" || p === "/admin/") && isStaffRole(viewer?.role)) {
 		const blocked = await staffGate(req, viewer);
 		if (blocked) return staffBlockedPage(blocked);
 		return new Response(await adminPage(), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });

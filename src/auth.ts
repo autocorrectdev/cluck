@@ -28,8 +28,10 @@ export type User = {
 	remote_badges?: { name: string; url: string }[];
 	// see schema.sql: active, restricted, limited or suspended
 	status?: "active" | "restricted" | "limited" | "suspended";
-	// staff only: admin, moderator or support
-	role?: "admin" | "moderator" | "support" | null;
+	// admin, moderator or support (the staff roles), or league: the family
+	// league's commissioner, which is not a staff role and grants nothing
+	// outside league.ts (see isStaffRole in staff-permissions.ts)
+	role?: "admin" | "moderator" | "support" | "league" | null;
 	// the organisation this account is an affiliate of
 	// Settings > Discoverability: people with this email in their contacts may find the account
 	discoverable_by_email?: boolean;

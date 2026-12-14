@@ -6,6 +6,7 @@ import { automodStrike, shutOut } from "./moderation";
 import { blockedNameIn, suspendForName } from "./names";
 import { isReserved, usernameProblem } from "./invites";
 import { canUse, superadminNameHere } from "./superadmins";
+import { isStaffRole } from "./staff-permissions";
 import { lookalikeOfGodmode, vaultedByOther } from "./godmode";
 import { holdLock, sql } from "./db";
 import { type Viewer, clearedCookies, closeSignedOutSockets, revokeCredentials } from "./auth";
@@ -64,7 +65,7 @@ export async function changeUsername(viewer: Viewer, wanted: string): Promise<st
 	// a blocked word (names.ts): staff are only refused, anyone else is suspended
 	const blocked = blockedNameIn(wanted);
 	if (blocked) {
-		if (!viewer.role) await suspendForName(viewer.id, wanted);
+		if (!isStaffRole(viewer.role)) await suspendForName(viewer.id, wanted);
 		return "That username isn't allowed here.";
 	}
 	const tooOften = await sql.begin(async (tx) => {
@@ -136,7 +137,7 @@ export async function accountSettingsRoute(method: string, path: string, viewer:
 		const checked = await passwordCheck(req, viewer, f.current_password ?? f.password);
 		if (checked === "limited") return tooMany();
 		if (checked !== "ok") return error(231, "Your password is incorrect.", 403);
-		if (viewer.role) return error(214, "Staff accounts can't be deactivated here.");
+		if (isStaffRole(viewer.role)) return error(214, "Staff accounts can't be deactivated here.");
 		const [standing] = await sql`select status, status_until from users where id = ${viewer.id}::bigint`;
 		if (standing?.status !== "active" || standing.status_until) return error(214, "Your account can't be deactivated while a sanction is in effect.");
 		await sql`update users set status = 'suspended', deactivated_at = now() where id = ${viewer.id}::bigint`;

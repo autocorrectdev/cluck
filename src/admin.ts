@@ -46,7 +46,7 @@ import { impersonateActions } from "./impersonate";
 import { AFFILIATION_LIMIT } from "./org-manage";
 import { staffGate } from "./staff-access";
 import { countryCode, countryDisplayName } from "./countries";
-import { GRANTABLE, PERMISSIONS, RANK, type Role, allows, mayRun, permissionOf, rolePermissions } from "./staff-permissions";
+import { GRANTABLE, PERMISSIONS, RANK, type Role, allows, isAssignableRole, isStaffRole, mayRun, permissionOf, rolePermissions } from "./staff-permissions";
 
 export class AdminError extends Error {
 	constructor(
@@ -134,7 +134,9 @@ async function userRow(id: string) {
 // can't touch each other, except that whoever gave an account its staff role
 // can still act on it, while they still rank as high as it (not once demoted).
 const ownerId = async () => (await sql`select id::text from users where role = 'admin' and instance is null order by created_at, id limit 1`)[0]?.id as string | undefined;
-const rankOf = (role: string | null, isOwner: boolean) => (isOwner ? 4 : role ? RANK[role as Role] : 0);
+// a role with no rank (league) ranks 0: it is not staff, so staff can act
+// on its account and it can act on nobody here
+const rankOf = (role: string | null, isOwner: boolean) => (isOwner ? 4 : role ? (RANK[role as Role] ?? 0) : 0);
 
 export async function guard(actor: Viewer, targetId: string, localOnly = false) {
 	const u = await userRow(targetId);
@@ -430,7 +432,7 @@ const ACTIONS: Record<string, Action> = {
 		run: async (a, b) => {
 			const q = String(b.q ?? "").trim().replace(/^@/, "");
 			const status = ["active", "restricted", "limited", "suspended"].includes(b.status) ? b.status : null;
-			const role = ["staff", "nonstaff", "admin", "moderator", "support"].includes(String(b.role)) ? String(b.role) : null;
+			const role = ["staff", "nonstaff", "admin", "moderator", "support", "league"].includes(String(b.role)) ? String(b.role) : null;
 			const home = homeFilter(b.home);
 			// godmode accounts are unlisted (cole, Dec 13): non-superadmin
 			// staff don't see them in the directory at all, hidden or not
@@ -438,7 +440,7 @@ const ACTIONS: Record<string, Action> = {
 			const godClause = isLocalSuperadminViewer(a) ? sql`` : sql`and not u.hidden and lower(u.screen_name) <> all(${sql.array(godNames.length ? godNames : [""], "TEXT")})`;
 			const match = sql`(${q} = '' or u.screen_name ilike ${like(q)} or u.name ilike ${like(q)}) ${godClause}
 					and (${status}::text is null or u.status = ${status})
-					and (${role}::text is null or case ${role}::text when 'staff' then u.role is not null when 'nonstaff' then u.role is null else u.role = ${role}::text end) ${home}`;
+					and (${role}::text is null or case ${role}::text when 'staff' then u.role in ('admin', 'moderator', 'support') when 'nonstaff' then u.role is null else u.role = ${role}::text end) ${home}`;
 			const rows = await sql`select ${userListCols} from users u where ${match}
 				order by u.created_at desc, u.id desc limit ${Math.min(Math.max(Number(b.limit) || 50, 1), 500)} offset ${Math.max(Number(b.offset) || 0, 0)}`;
 			const [{ total }] = await sql`select count(*)::int as total from users u where ${match}`;
@@ -622,7 +624,7 @@ const ACTIONS: Record<string, Action> = {
 		run: async (a, b) => {
 			const id = idOf(b.id);
 			const role = b.role || null;
-			if (role !== null && !(role in RANK)) throw new AdminError("Unknown role.");
+			if (!isAssignableRole(role)) throw new AdminError("Unknown role.");
 			// a superadmin account's standing comes from the superadmin
 			// list, not its role, so the last-admin guard doesn't block
 			// its self-edits (feature 6)
@@ -1200,7 +1202,7 @@ const READS = new Set(
 
 export async function adminApi(req: Request, action: string, viewer: Viewer | undefined): Promise<Response> {
 	const fail = (message: string, status: number) => Response.json({ error: message }, { status });
-	if (!viewer?.role && !isLocalSuperadminViewer(viewer)) return fail("Staff only.", 403);
+	if (!isStaffRole(viewer?.role) && !isLocalSuperadminViewer(viewer)) return fail("Staff only.", 403);
 	if (req.method !== "POST") return fail("Use POST.", 405);
 	if (req.headers.get("x-csrf-token") !== viewer.csrf) return fail("Missing csrf token.", 403);
 	const blocked = await staffGate(req, viewer);

@@ -16,6 +16,7 @@ import { remoteMediaFile } from "./federation-sync";
 import { MAX_POST_MEDIA, PUBLIC_HOSTNAME, PUBLIC_ORIGIN } from "./config";
 import { blockedFor, protectedFor, suspendedFor } from "./blocks";
 import { isStaffRequest, staffViewer } from "./staff-access";
+import { isStaffRole } from "./staff-permissions";
 import { circleSeen } from "./circles";
 import { sql } from "./db";
 import { isId, newId } from "./ids";
@@ -491,7 +492,7 @@ export async function mediaUpload(req: Request, url: URL, viewer: Viewer): Promi
 
 	switch (fields.command) {
 		case "INIT": {
-			if (!viewer.role && url.searchParams.get("command") !== "INIT") {
+			if (!isStaffRole(viewer.role) && url.searchParams.get("command") !== "INIT") {
 				const h = take([["upload", viewer.id]]);
 				if (!h.ok) return limitedResponse(h);
 			}

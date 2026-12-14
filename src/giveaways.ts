@@ -9,12 +9,13 @@ import { sql } from "./db";
 import { newId } from "./ids";
 import { creditWallet, debitWallet, MoneyError } from "./money";
 import { isOrganizationSql } from "./users";
+import { isStaffRole } from "./staff-permissions";
 import type { Viewer } from "./auth";
 
 export class GiveawayError extends Error {}
 
 export async function canPostGiveaway(viewer: Viewer): Promise<boolean> {
-	if (viewer.role) return true;
+	if (isStaffRole(viewer.role)) return true;
 	const [u] = await sql`select ${isOrganizationSql(sql`u`)} as org from users u where u.id = ${viewer.id}::bigint`;
 	return !!u?.org;
 }

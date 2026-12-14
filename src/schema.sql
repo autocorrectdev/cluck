@@ -412,6 +412,14 @@ alter table users add column if not exists pronouns text;
 -- Admin panel. Staff roles: admin (everything), moderator (users' standing and
 -- posts), support (read, password resets, sign-outs). Every staff action is logged.
 alter table users add column if not exists role text check (role in ('admin', 'moderator', 'support'));
+-- 'league': the family league's commissioner (league.ts). Not a staff role —
+-- it grants nothing in the admin panel or anywhere else (staff-permissions.ts).
+do $$ begin
+	if not exists (select 1 from pg_constraint where conname = 'users_role_check' and pg_get_constraintdef(oid) like '%''league''%') then
+		alter table users drop constraint if exists users_role_check;
+		alter table users add constraint users_role_check check (role in ('admin', 'moderator', 'support', 'league'));
+	end if;
+end $$;
 -- active; restricted (can read, not post); limited (only followers see their
 -- posts); suspended (can't sign in, hidden everywhere)
 alter table users add column if not exists status text not null default 'active'

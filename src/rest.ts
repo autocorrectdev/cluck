@@ -8,6 +8,7 @@ import { blockedNameIn, blockedWordIn, forbiddenText, suspendForName } from "./n
 import { hateIn, hateInName } from "./hate";
 import { automodStrike } from "./moderation";
 import { NAME_MAX, hasBlockedPhrase } from "./settings";
+import { isStaffRole } from "./staff-permissions";
 import { hashflagsJson } from "./hashflags";
 import { accountsRoute } from "./accounts";
 import type { Viewer } from "./auth";
@@ -77,7 +78,7 @@ export async function updatePronouns(viewer: Viewer, raw: string): Promise<strin
 		return "Your pronouns contain a slur or hate speech this instance doesn't allow.";
 	}
 	if (blockedWordIn(value)) {
-		if (!viewer.role) await suspendForName(viewer.id, value);
+		if (!isStaffRole(viewer.role)) await suspendForName(viewer.id, value);
 		return "Your pronouns contain a word this instance doesn't allow.";
 	}
 	if (hasBlockedPhrase(value)) return "Your pronouns contain a phrase this instance doesn't allow.";
@@ -146,7 +147,7 @@ export async function updateProfileText(viewer: Viewer, f: Record<string, string
 		// a blocked word (names.ts): suspended, staff only refused; the
 		// name ignores spacing, the longer fields are read word by word
 		if (field === "name" ? blockedNameIn(value) : blockedWordIn(value)) {
-			if (!viewer.role) await suspendForName(viewer.id, value);
+			if (!isStaffRole(viewer.role)) await suspendForName(viewer.id, value);
 			return field === "name" ? "That name isn't allowed here." : "Your profile contains a word this instance doesn't allow.";
 		}
 		if (hasBlockedPhrase(value)) return "Your profile contains a phrase this instance doesn't allow.";

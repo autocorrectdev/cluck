@@ -1,15 +1,18 @@
 // Unit tests for the ping pong league's pure math (league-math.ts):
 // games, the ladder rule, standings, parimutuel pools, access resolution,
-// brackets and byes, props, handicaps, doubles and the wooden spoon.
+// brackets and byes, props, handicaps, doubles and the wooden spoon —
+// plus the league role: a commissioner in the league, a nobody everywhere
+// else (staff-permissions.ts).
 // The database paths in league.ts follow the v1/v2 escrow patterns and,
 // like them, are bundle-verified only in this sandbox (no live Postgres).
 import { describe, expect, test } from "bun:test";
 import {
-	applyPoints, bracketPlan, canGiveAward, computeStandings, CUSTOM_BET_AUTOS, doublesPartners, gameWinner,
+	applyPoints, bracketPlan, canGiveAward, commissionerRole, computeStandings, CUSTOM_BET_AUTOS, doublesPartners, gameWinner,
 	gamesNeeded, headToHead, ladderAfter, matchWinnerSide, nemesisOf, nextSlot, poolPayouts, PROPS, refundOutcomes,
 	replayLadder, resolveAccess, seedOdds, seedOrder, splitEvenly, startScore, teamKey, validateGames, woodenSpoon,
 	type GameScore, type ResultRow,
 } from "../src/league-math";
+import { GRANTABLE, PERMISSIONS, RANK, allows, isAssignableRole, isStaffRole, mayRun } from "../src/staff-permissions";
 
 const G = (...pairs: [number, number][]): GameScore[] => pairs as GameScore[];
 const R = (aKey: string, bKey: string, games: GameScore[], winnerKey: string): ResultRow => ({ aKey, bKey, games, winnerKey });
@@ -248,5 +251,67 @@ describe("custom awards", () => {
 		expect(canGiveAward({ commissioner: false, actorId: "1", defCreatorId: "1" })).toBe(true);
 		expect(canGiveAward({ commissioner: false, actorId: "2", defCreatorId: "1" })).toBe(false);
 		expect(canGiveAward({ commissioner: false, actorId: "1", defCreatorId: null })).toBe(false);
+	});
+});
+
+describe("the league role", () => {
+	const nobody = {
+		isRoot: false, isAdmin: false, viewerId: "42",
+		memberIds: new Set<string>(), managedBy: new Map<string, string>(), approverPairs: [] as [string, string][],
+	};
+	// league.ts feeds commissionerRole(viewer.role) into resolveAccess as
+	// isAdmin; these tests pin both halves of that wiring
+	test("a league-role account is a commissioner, like an admin", () => {
+		expect(commissionerRole("league")).toBe(true);
+		expect(commissionerRole("admin")).toBe(true);
+		const access = resolveAccess({ ...nobody, isAdmin: commissionerRole("league") });
+		expect(access).toMatchObject({ allowed: true, commissioner: true, via: "commissioner" });
+	});
+	test("moderators and support are staff, but they are not the league", () => {
+		expect(commissionerRole("moderator")).toBe(false);
+		expect(commissionerRole("support")).toBe(false);
+		expect(commissionerRole(null)).toBe(false);
+		expect(commissionerRole(undefined)).toBe(false);
+		const access = resolveAccess({ ...nobody, isAdmin: commissionerRole("moderator") });
+		expect(access).toMatchObject({ allowed: false, commissioner: false, via: null });
+	});
+	test("the league role is not a staff role: no rank, no permission, no panel action", () => {
+		expect(isStaffRole("league")).toBe(false);
+		expect(isStaffRole("admin")).toBe(true);
+		expect(isStaffRole("moderator")).toBe(true);
+		expect(isStaffRole("support")).toBe(true);
+		expect(isStaffRole(null)).toBe(false);
+		expect("league" in RANK).toBe(false);
+		expect(GRANTABLE).not.toContain("league");
+		for (const key of Object.keys(PERMISSIONS)) expect(allows("league", key)).toBe(false);
+		// a spread of panel actions at every floor, incl. role changes and settings
+		for (const [action, floor] of [["me", "support"], ["users", "support"], ["deletePost", "moderator"], ["setStatus", "moderator"], ["setRole", "admin"], ["saveStaffPermissions", "admin"], ["security", "admin"]] as const)
+			expect(mayRun("league", action, floor)).toBe(false);
+	});
+	test("an admin can assign the league role — and only the known roles", () => {
+		expect(isAssignableRole("league")).toBe(true);
+		expect(isAssignableRole("admin")).toBe(true);
+		expect(isAssignableRole("moderator")).toBe(true);
+		expect(isAssignableRole("support")).toBe(true);
+		expect(isAssignableRole(null)).toBe(true);
+		expect(isAssignableRole("owner")).toBe(false);
+		expect(isAssignableRole("superadmin")).toBe(false);
+		expect(isAssignableRole("")).toBe(false);
+	});
+	// the gates a pure function can't reach: the panel page and its API
+	// refuse non-staff roles in server.ts/admin.ts, and league.ts takes
+	// its commissioner flag from commissionerRole — pin the wiring in the
+	// source so a future `!!viewer.role` can't quietly reopen them
+	test("the panel gates and the league wiring use the role helpers (source check)", async () => {
+		const read = (name: string) => Bun.file(new URL(`../src/${name}`, import.meta.url)).text();
+		const server = await read("server.ts");
+		expect(server).toContain('isStaffRole(viewer?.role)');
+		expect(server).not.toContain('&& viewer?.role) {');
+		const admin = await read("admin.ts");
+		expect(admin).toContain("if (!isAssignableRole(role))");
+		expect(admin).toContain("!isStaffRole(viewer?.role)");
+		const league = await read("league.ts");
+		expect(league).toContain("isAdmin: commissionerRole(viewer.role)");
+		expect(league).not.toContain('viewer.role === "admin"');
 	});
 });

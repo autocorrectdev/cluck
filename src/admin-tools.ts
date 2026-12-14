@@ -19,7 +19,7 @@ import { escalate, shutOut } from "./moderation";
 import { blockedNameIn, blockedWordIn, suspendForName } from "./names";
 import { setSetting, settings } from "./settings";
 import { clientIp, ipAllowed, parseRange } from "./staff-access";
-import { allows } from "./staff-permissions";
+import { allows, isStaffRole } from "./staff-permissions";
 import { checkForUpdate, updateStatus } from "./update-check";
 import { selfUpdateEnabled, selfUpdateReady, selfUpdateStatus, startRollback, startSelfUpdate, updateTarget } from "./self-update";
 import { reauthenticate } from "./superadmin";
@@ -475,9 +475,9 @@ export const toolActions: Record<string, Action> = {
 		run: async (a, b) => {
 			const rows = await sql`select id::text, screen_name, name, bio, location, website, role, status from users where status <> 'suspended'`;
 			const hits = rows.filter((u: any) => blockedNameIn(u.screen_name, u.name) || blockedWordIn(u.bio ?? "", u.location ?? "", u.website ?? ""));
-			if (b.suspend) for (const u of hits) if (!u.role) await suspendForName(u.id, u.screen_name);
-			if (b.suspend) await audit(a, "suspend_blocked_names", null, { count: hits.filter((u: any) => !u.role).length });
-			return { accounts: hits.map((u: any) => ({ id: u.id, screen_name: u.screen_name, name: u.name, staff: !!u.role })) };
+			if (b.suspend) for (const u of hits) if (!isStaffRole(u.role)) await suspendForName(u.id, u.screen_name);
+			if (b.suspend) await audit(a, "suspend_blocked_names", null, { count: hits.filter((u: any) => !isStaffRole(u.role)).length });
+			return { accounts: hits.map((u: any) => ({ id: u.id, screen_name: u.screen_name, name: u.name, staff: isStaffRole(u.role) })) };
 		},
 	},
 	// a label under the post (X's soft interventions); type null takes it off
@@ -718,12 +718,12 @@ export const toolActions: Record<string, Action> = {
 			return {
 			security: settings().security,
 			your_ip: req ? clientIp(req) : null,
-			without_2fa: await sql`select id::text, screen_name, role from users where role is not null and not totp_enabled order by screen_name`,
+			without_2fa: await sql`select id::text, screen_name, role from users where role in ('admin', 'moderator', 'support') and not totp_enabled order by screen_name`,
 			ips_hidden: b.reveal !== true,
 			sessions: await sql`select s.id::text, s.created_at, s.last_seen_at, s.user_agent,
 				${b.reveal === true ? sql`s.ip` : sql`case when s.user_id = ${a.id}::bigint then s.ip end as ip`}, s.token = ${a.token} as current,
 				u.id::text as user_id, u.screen_name, u.role
-				from sessions s join users u on u.id = s.user_id where u.role is not null order by s.last_seen_at desc limit 200`,
+				from sessions s join users u on u.id = s.user_id where u.role in ('admin', 'moderator', 'support') order by s.last_seen_at desc limit 200`,
 			};
 		},
 	},

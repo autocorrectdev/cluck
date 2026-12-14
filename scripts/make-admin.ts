@@ -1,11 +1,12 @@
-// Gives an account a staff role, for the first admin before the panel can.
-// usage: bun scripts/make-admin.ts <screen_name> [admin|moderator|support|none]
+// Gives an account a role, for the first admin before the panel can.
+// "league" is not a staff role: it runs the family league and nothing else.
+// usage: bun scripts/make-admin.ts <screen_name> [admin|moderator|support|league|none]
 
 import { migrate, sql } from "../src/db";
 
 const [screenName, role = "admin"] = process.argv.slice(2);
-if (!screenName || !["admin", "moderator", "support", "none"].includes(role)) {
-	console.error("usage: bun scripts/make-admin.ts <screen_name> [admin|moderator|support|none]");
+if (!screenName || !["admin", "moderator", "support", "league", "none"].includes(role)) {
+	console.error("usage: bun scripts/make-admin.ts <screen_name> [admin|moderator|support|league|none]");
 	process.exit(1);
 }
 await migrate();

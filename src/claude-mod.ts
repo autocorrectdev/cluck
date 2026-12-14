@@ -205,7 +205,10 @@ async function audit(action: string, target: string, detail: unknown) {
 }
 
 async function reviewPost(id: string) {
-	const [p] = await sql`select p.text, p.user_id::text, p.hidden, u.role, u.screen_name,
+	// the role selected here and in reviewDm/triageReport is staff-only on
+	// purpose: "staff posts are only ever filed" must not extend to the
+	// league role, whose content is judged like anyone else's
+	const [p] = await sql`select p.text, p.user_id::text, p.hidden, (case when u.role in ('admin', 'moderator', 'support') then u.role end) as role, u.screen_name,
 			(select r.text from posts r where r.id = p.reply_to_id) as replying_to
 		from posts p join users u on u.id = p.user_id where p.id = ${id}::bigint`;
 	if (!p || p.hidden || !p.text?.trim()) return;
@@ -234,7 +237,7 @@ async function reviewProfile(userId: string) {
 }
 
 async function reviewDm(eventId: string) {
-	const [e] = await sql`select e.text, e.sender_id::text, u.role from legacy_dm_events e join users u on u.id = e.sender_id where e.id = ${eventId}::bigint`;
+	const [e] = await sql`select e.text, e.sender_id::text, (case when u.role in ('admin', 'moderator', 'support') then u.role end) as role from legacy_dm_events e join users u on u.id = e.sender_id where e.id = ${eventId}::bigint`;
 	if (!e) return;
 	const v = await judge("dm", e.text, e.sender_id);
 	if (v === "over") return fileOverShare({ userId: e.sender_id });
@@ -251,7 +254,7 @@ async function reviewDm(eventId: string) {
 
 // A user's report: clear cases are settled, the rest get Claude's summary for staff
 async function triageReport(id: string) {
-	const [r] = await sql`select r.reason, r.details, r.status, r.post_id::text, r.user_id::text, r.reporter_id::text, p.text as post_text, p.hidden, u.name, u.bio, u.screen_name, u.role
+	const [r] = await sql`select r.reason, r.details, r.status, r.post_id::text, r.user_id::text, r.reporter_id::text, p.text as post_text, p.hidden, u.name, u.bio, u.screen_name, (case when u.role in ('admin', 'moderator', 'support') then u.role end) as role
 		from reports r left join posts p on p.id = r.post_id left join users u on u.id = r.user_id where r.id = ${id}::bigint`;
 	if (!r || r.status !== "open" || r.reason?.startsWith("automod_")) return;
 	const what = r.post_id ? `Reported post by @${r.screen_name}: ${r.post_text ?? "(deleted)"}` : `Reported account @${r.screen_name}\nName: ${r.name ?? ""}\nBio: ${r.bio ?? ""}`;
