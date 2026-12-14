@@ -23,6 +23,7 @@ import { memberInvitesRoute } from "./member-invites";
 import { orgRoute } from "./org-manage";
 import { jobsPage } from "./business";
 import { adsApi, businessApi, consolePage, giveawaysApi, giveawaysPage, handlesApi, moneyApi } from "./consoles";
+import { bettingApi, leaguePage, sportsApi } from "./league";
 import { startBusinessSummaries } from "./orgbiz";
 import { isConferencesPath, menuLinks } from "./tidy";
 import { isPlayerPage, playerPage } from "./player-card";
@@ -723,6 +724,12 @@ async function route(req: Request): Promise<Response | undefined> {
 	if (p.startsWith("/money-console/api/")) return moneyApi(req, viewer ?? null, p.slice("/money-console/api/".length));
 	if (p === "/giveaways") return giveawaysPage(req);
 	if (p.startsWith("/giveaways/api/")) return giveawaysApi(req, viewer ?? null, p.slice("/giveaways/api/".length));
+	// the league: private pages, every route gated inside
+	// league.ts (non-members get a denial page / error, never data)
+	if (p === "/sports" || p.startsWith("/sports/match/") || p.startsWith("/sports/player/") || p.startsWith("/sports/tournament/")) return leaguePage(req, viewer ?? null, "sports.html", "Sports");
+	if (p.startsWith("/sports/api/")) return sportsApi(req, viewer ?? null, p.slice("/sports/api/".length));
+	if (p === "/betting") return leaguePage(req, viewer ?? null, "betting.html", "Betting");
+	if (p.startsWith("/betting/api/")) return bettingApi(req, viewer ?? null, p.slice("/betting/api/".length));
 	if (p === "/account/decor" && viewer) return decorRoute(req, viewer);
 	if (p === "/account/theme" && viewer) return themeRoute(req, viewer);
 	if (p === "/account/font" && viewer) return fontRoute(req, viewer);

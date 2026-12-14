@@ -1,0 +1,449 @@
+// Pure league math for the league (league.ts holds the
+// database side). Everything here is side-key based: a "side key" is a
+// player's user id for singles, or a team key ("<id>+<id>", ids sorted) for
+// doubles, so standings, pools and brackets treat both the same way.
+
+export type GameScore = [number, number];
+export type Side = "a" | "b";
+
+export const gamesNeeded = (bestOf: number) => Math.floor(bestOf / 2) + 1;
+
+// A game is won by the side that reached the points target with a lead of
+// two (deuce runs long, as it should). Null: the game isn't finished.
+export function gameWinner(g: GameScore, pointsToWin: number): Side | null {
+	const [a, b] = g;
+	if (a >= pointsToWin && a - b >= 2) return "a";
+	if (b >= pointsToWin && b - a >= 2) return "b";
+	return null;
+}
+
+export function validateGames(games: GameScore[], bestOf: number, pointsToWin: number): string | null {
+	if (!Array.isArray(games) || !games.length) return "Enter at least one game score.";
+	if (games.length > bestOf) return `A best of ${bestOf} has at most ${bestOf} games.`;
+	for (const g of games) {
+		if (!Array.isArray(g) || g.length !== 2 || !g.every((n) => Number.isInteger(n) && n >= 0 && n <= 999))
+			return "Every game score is two whole numbers.";
+	}
+	// every game but the last must be complete, and no game may be played
+	// after the match was already decided
+	const need = gamesNeeded(bestOf);
+	let wa = 0, wb = 0;
+	for (let i = 0; i < games.length; i++) {
+		const w = gameWinner(games[i]!, pointsToWin);
+		if (!w) return `Game ${i + 1} isn't a finished game (first to ${pointsToWin}, win by two).`;
+		if (w === "a") wa++; else wb++;
+		if ((wa >= need || wb >= need) && i < games.length - 1) return "The match was already decided before the last game entered.";
+	}
+	if (wa < need && wb < need) return `Nobody has won ${need} games yet — the match isn't over.`;
+	return null;
+}
+
+export function matchWinnerSide(games: GameScore[], bestOf: number): Side | null {
+	const need = gamesNeeded(bestOf);
+	let wa = 0, wb = 0;
+	for (const g of games) {
+		if (g[0] > g[1]) wa++;
+		else if (g[1] > g[0]) wb++;
+	}
+	if (wa >= need) return "a";
+	if (wb >= need) return "b";
+	return null;
+}
+
+// ------------------------------------------------------------ ladder
+
+// The ladder rule: a winner ranked below the loser takes the loser's spot;
+// the loser and everyone between them shift down one. A winner already
+// above the loser doesn't move.
+export function ladderAfter(order: string[], winner: string, loser: string): string[] {
+	const wi = order.indexOf(winner), li = order.indexOf(loser);
+	if (wi < 0 || li < 0 || wi <= li) return [...order];
+	const out = [...order];
+	out.splice(wi, 1);
+	out.splice(li, 0, winner);
+	return out;
+}
+
+// The ladder is derived, never stored: replay every finished result in
+// order over the roster's joining order. A corrected result therefore
+// recomputes cleanly with no extra bookkeeping.
+export function replayLadder(initialOrder: string[], results: { winnerKey: string; loserKey: string }[]): string[] {
+	let order = [...initialOrder];
+	for (const r of results) order = ladderAfter(order, r.winnerKey, r.loserKey);
+	return order;
+}
+
+// ---------------------------------------------------------- standings
+
+export type ResultRow = {
+	aKey: string;
+	bKey: string;
+	games: GameScore[];
+	winnerKey: string;
+};
+
+export type Standing = {
+	key: string;
+	played: number;
+	won: number;
+	lost: number;
+	gamesWon: number;
+	gamesLost: number;
+	pointsFor: number;
+	pointsAgainst: number;
+	streak: number; // +n winning, -n losing, 0 none played
+	form: ("W" | "L")[]; // oldest first, last five kept by callers that trim
+};
+
+export function computeStandings(results: ResultRow[]): Map<string, Standing> {
+	const out = new Map<string, Standing>();
+	const get = (key: string): Standing => {
+		let s = out.get(key);
+		if (!s) {
+			s = { key, played: 0, won: 0, lost: 0, gamesWon: 0, gamesLost: 0, pointsFor: 0, pointsAgainst: 0, streak: 0, form: [] };
+			out.set(key, s);
+		}
+		return s;
+	};
+	for (const r of results) {
+		const a = get(r.aKey), b = get(r.bKey);
+		a.played++; b.played++;
+		for (const [pa, pb] of r.games) {
+			a.pointsFor += pa; a.pointsAgainst += pb;
+			b.pointsFor += pb; b.pointsAgainst += pa;
+			if (pa > pb) { a.gamesWon++; b.gamesLost++; } else if (pb > pa) { b.gamesWon++; a.gamesLost++; }
+		}
+		const winner = r.winnerKey === r.aKey ? a : b;
+		const loser = r.winnerKey === r.aKey ? b : a;
+		winner.won++; loser.lost++;
+		winner.form.push("W"); loser.form.push("L");
+		winner.streak = winner.streak > 0 ? winner.streak + 1 : 1;
+		loser.streak = loser.streak < 0 ? loser.streak - 1 : -1;
+	}
+	return out;
+}
+
+// The opponent with the most wins over `key`, or null if nobody has beaten
+// them (or they haven't played).
+export function nemesisOf(results: ResultRow[], key: string): { key: string; wins: number } | null {
+	const beaten = new Map<string, number>();
+	for (const r of results) {
+		if (r.aKey !== key && r.bKey !== key) continue;
+		if (r.winnerKey !== key) beaten.set(r.winnerKey, (beaten.get(r.winnerKey) ?? 0) + 1);
+	}
+	let best: { key: string; wins: number } | null = null;
+	for (const [k, wins] of beaten) if (!best || wins > best.wins || (wins === best.wins && k < best.key)) best = { key: k, wins };
+	return best;
+}
+
+export function headToHead(results: ResultRow[], k1: string, k2: string): { k1Wins: number; k2Wins: number; meetings: ResultRow[] } {
+	const meetings = results.filter((r) => (r.aKey === k1 && r.bKey === k2) || (r.aKey === k2 && r.bKey === k1));
+	return {
+		k1Wins: meetings.filter((r) => r.winnerKey === k1).length,
+		k2Wins: meetings.filter((r) => r.winnerKey === k2).length,
+		meetings,
+	};
+}
+
+// ------------------------------------------------------------- pools
+
+export type PoolBet = { id: string; side: string; amount: number };
+export type PoolOutcome = { payout: number; status: "won" | "lost" | "refunded" };
+
+// Parimutuel settlement: the winning side's bettors split the whole pool in
+// proportion to their stake. Shares are floored to whole cents; the cents
+// left over go one each to the winners with the largest fractional
+// remainders (ties: larger stake first, then the earlier bet), so the pool
+// always pays out exactly. If nobody backed the winner — or there are no
+// bets at all — every stake is refunded instead.
+export function poolPayouts(bets: PoolBet[], winSide: string): Map<string, PoolOutcome> {
+	const out = new Map<string, PoolOutcome>();
+	const total = bets.reduce((s, b) => s + b.amount, 0);
+	const winners = bets.filter((b) => b.side === winSide);
+	const winStake = winners.reduce((s, b) => s + b.amount, 0);
+	if (!bets.length) return out;
+	if (!winStake) {
+		for (const b of bets) out.set(b.id, { payout: b.amount, status: "refunded" });
+		return out;
+	}
+	const shares = winners.map((b) => {
+		const exact = (total * b.amount) / winStake;
+		return { bet: b, floor: Math.floor(exact), frac: exact - Math.floor(exact) };
+	});
+	let paid = shares.reduce((s, x) => s + x.floor, 0);
+	const order = [...shares].sort((x, y) => y.frac - x.frac || y.bet.amount - x.bet.amount || (x.bet.id < y.bet.id ? -1 : 1));
+	for (const s of order) {
+		if (paid >= total) break;
+		s.floor++; paid++;
+	}
+	for (const s of shares) out.set(s.bet.id, { payout: s.floor, status: "won" });
+	for (const b of bets) if (b.side !== winSide) out.set(b.id, { payout: 0, status: "lost" });
+	return out;
+}
+
+// Decimal odds a side pays right now: pool total over that side's stake.
+// Null when the side has no stake yet (nothing to divide by).
+export const poolOdds = (total: number, sideStake: number): number | null => (sideStake > 0 ? total / sideStake : null);
+
+// Seed odds before any money is in: strength is the ladder field size minus
+// the position (top of the ladder is strongest), probabilities proportional
+// to strength, decimal odds are the reciprocal. Returns decimal odds for A.
+export function seedOdds(posA: number, posB: number, field: number): { a: number; b: number } {
+	const sA = Math.max(1, field - posA), sB = Math.max(1, field - posB);
+	return { a: (sA + sB) / sA, b: (sA + sB) / sB };
+}
+
+// ------------------------------------------------------------ access
+
+export type AccessInput = {
+	isRoot: boolean;
+	isAdmin: boolean;
+	viewerId: string;
+	memberIds: ReadonlySet<string>;
+	// user id -> the id of the account that manages it (users.managed_by)
+	managedBy: ReadonlyMap<string, string>;
+	// (member id, approver id) pairs from the godmode login-approver links
+	approverPairs: readonly (readonly [string, string])[];
+};
+
+export type Access = { allowed: boolean; commissioner: boolean; via: string | null };
+
+// Resolution order: root/admins are commissioners; then a direct listing;
+// then affiliation — the viewer is a managed alt of a member, a member is
+// a managed alt of the viewer, or a godmode login-approver link joins the
+// viewer and a member in either direction.
+export function resolveAccess(input: AccessInput): Access {
+	const { isRoot, isAdmin, viewerId, memberIds, managedBy, approverPairs } = input;
+	if (isRoot || isAdmin) return { allowed: true, commissioner: true, via: "commissioner" };
+	if (memberIds.has(viewerId)) return { allowed: true, commissioner: false, via: "member" };
+	const manager = managedBy.get(viewerId);
+	if (manager && memberIds.has(manager)) return { allowed: true, commissioner: false, via: "alt-of-member" };
+	for (const m of memberIds) if (managedBy.get(m) === viewerId) return { allowed: true, commissioner: false, via: "member-is-alt" };
+	for (const [member, approver] of approverPairs) {
+		if (member === viewerId && memberIds.has(approver)) return { allowed: true, commissioner: false, via: "approver-link" };
+		if (approver === viewerId && memberIds.has(member)) return { allowed: true, commissioner: false, via: "approver-link" };
+	}
+	return { allowed: false, commissioner: false, via: null };
+}
+
+// --------------------------------------------------------- handicaps
+
+// A handicap is a head start: the player begins every game on that many
+// points, and the scorekeeper's taps add on top. Stored game scores are the
+// actual table scores (head start included), so gameWinner needs no
+// handicap knowledge.
+export const startScore = (handicapA: number, handicapB: number): GameScore => [Math.max(0, handicapA), Math.max(0, handicapB)];
+export const applyPoints = (start: GameScore, scoredA: number, scoredB: number): GameScore => [start[0] + scoredA, start[1] + scoredB];
+
+// ------------------------------------------------------------ doubles
+
+export const teamKey = (ids: string[]): string => [...ids].sort().join("+");
+export const teamMembers = (key: string): string[] => key.split("+");
+
+// A player's doubles record with each partner, from team results.
+export function doublesPartners(results: ResultRow[], playerId: string): Map<string, { played: number; won: number; lost: number }> {
+	const out = new Map<string, { played: number; won: number; lost: number }>();
+	for (const r of results) {
+		for (const mine of [r.aKey, r.bKey]) {
+			const members = teamMembers(mine);
+			if (!members.includes(playerId) || members.length !== 2) continue;
+			const partner = members.find((m) => m !== playerId)!;
+			const row = out.get(partner) ?? { played: 0, won: 0, lost: 0 };
+			row.played++;
+			if (r.winnerKey === mine) row.won++; else row.lost++;
+			out.set(partner, row);
+		}
+	}
+	return out;
+}
+
+// --------------------------------------------------------- tournament
+
+// Standard seeding order for a bracket of `size` (a power of two): the
+// order first-round slots are filled so seed 1 meets the last seed, 2 the
+// second-last, and the top seeds are kept apart until late rounds.
+export function seedOrder(size: number): number[] {
+	if (size <= 1) return [1];
+	const half = seedOrder(size / 2);
+	const out: number[] = [];
+	for (const s of half) out.push(s, size + 1 - s);
+	return out;
+}
+
+export type BracketSlot = {
+	round: number; // 1-based
+	slot: number; // 0-based within the round
+	aSeed: number | null;
+	bSeed: number | null;
+	aKey: string | null; // null while a feeder match is undecided (or a bye)
+	bKey: string | null;
+	bye: "a" | "b" | null; // the side that walks over on a bye
+};
+
+// Plan round 1 for seeds in order (seeds[0] is seed 1). The field is padded
+// to the next power of two; slots past the field are byes for the top
+// seeds, who walk straight into round 2.
+export function bracketPlan(seeds: string[]): { size: number; rounds: number; firstRound: BracketSlot[] } {
+	const n = seeds.length;
+	let size = 1;
+	while (size < n) size *= 2;
+	const rounds = Math.max(1, Math.round(Math.log2(size)));
+	const order = seedOrder(size);
+	const firstRound: BracketSlot[] = [];
+	for (let i = 0; i < size / 2; i++) {
+		const sa = order[i * 2]!, sb = order[i * 2 + 1]!;
+		const aKey = sa <= n ? seeds[sa - 1]! : null;
+		const bKey = sb <= n ? seeds[sb - 1]! : null;
+		firstRound.push({
+			round: 1, slot: i,
+			aSeed: sa <= n ? sa : null, bSeed: sb <= n ? sb : null,
+			aKey, bKey,
+			bye: aKey && !bKey ? "a" : bKey && !aKey ? "b" : null,
+		});
+	}
+	return { size, rounds, firstRound };
+}
+
+// Where a match's winner goes: the next round's slot floor(slot/2), as its
+// A side when this slot is even, its B side when odd.
+export const nextSlot = (round: number, slot: number): { round: number; slot: number; side: Side } => ({
+	round: round + 1,
+	slot: Math.floor(slot / 2),
+	side: slot % 2 === 0 ? "a" : "b",
+});
+
+// The wooden spoon, deterministically: among entrants who lost the first
+// match they played, take the worst game differential (games won minus
+// games lost across the tournament); ties break on the worst point
+// differential, then on the highest seed number. Null when every entrant
+// won at least one match (or nobody lost one).
+export function woodenSpoon(
+	entrants: { key: string; seed: number }[],
+	results: (ResultRow & { round: number })[],
+): string | null {
+	const won = new Set<string>();
+	const lostFirst = new Map<string, number>(); // key -> round of first loss
+	for (const r of results) {
+		const loser = r.winnerKey === r.aKey ? r.bKey : r.aKey;
+		won.add(r.winnerKey);
+		if (!lostFirst.has(loser)) lostFirst.set(loser, r.round);
+	}
+	const seedOf = new Map(entrants.map((e) => [e.key, e.seed]));
+	const candidates = entrants.filter((e) => lostFirst.has(e.key) && !won.has(e.key)).map((e) => e.key);
+	if (!candidates.length) return null;
+	const standings = computeStandings(results);
+	const score = (key: string) => {
+		const s = standings.get(key);
+		return {
+			key,
+			games: s ? s.gamesWon - s.gamesLost : 0,
+			points: s ? s.pointsFor - s.pointsAgainst : 0,
+			seed: seedOf.get(key) ?? 0,
+		};
+	};
+	return candidates
+		.map(score)
+		.sort((x, y) => x.games - y.games || x.points - y.points || y.seed - x.seed)[0]!.key;
+}
+
+// -------------------------------------------------------------- props
+
+export type PropDef = {
+	key: string;
+	label: (bestOf: number) => string;
+	options: string[];
+	line?: (bestOf: number) => number;
+	settle: (ctx: { games: GameScore[]; bestOf: number; winnerSide: Side }) => string | null;
+};
+
+// The prop set is data-driven: add an entry and it gets a pool, a bet form
+// and settlement everywhere props are offered. A settle() returning null
+// means the reported scores can't decide it, and that pool refunds.
+export const PROPS: PropDef[] = [
+	{
+		key: "decider",
+		label: (bestOf) => `Goes to a deciding game (${bestOf} played)`,
+		options: ["yes", "no"],
+		settle: ({ games, bestOf }) => (games.length === bestOf ? "yes" : "no"),
+	},
+	{
+		key: "sweep",
+		label: () => "Winner drops no game",
+		options: ["yes", "no"],
+		settle: ({ games, winnerSide }) => {
+			const loserGames = games.filter((g) => (winnerSide === "a" ? g[1] > g[0] : g[0] > g[1])).length;
+			return loserGames === 0 ? "yes" : "no";
+		},
+	},
+	{
+		key: "total_games",
+		label: (bestOf) => `Total games over/under ${gamesNeeded(bestOf) + 0.5}`,
+		options: ["over", "under"],
+		line: (bestOf) => gamesNeeded(bestOf) + 0.5,
+		settle: ({ games, bestOf }) => (games.length > gamesNeeded(bestOf) + 0.5 ? "over" : "under"),
+	},
+];
+
+export const propDef = (key: string): PropDef | undefined => PROPS.find((p) => p.key === key);
+
+// Every bettor's stake back, whole — the outcome for voided custom bets,
+// cancelled matches and corrected results.
+export function refundOutcomes(bets: PoolBet[]): Map<string, PoolOutcome> {
+	const out = new Map<string, PoolOutcome>();
+	for (const b of bets) out.set(b.id, { payout: b.amount, status: "refunded" });
+	return out;
+}
+
+// Split cents as evenly as possible; the first shares take the remainder
+// cents, one each. Used for an Equicoin prize won by a doubles team.
+export function splitEvenly(total: number, n: number): number[] {
+	if (n <= 0) return [];
+	const base = Math.floor(total / n);
+	const out = Array.from({ length: n }, () => base);
+	for (let i = 0; i < total - base * n; i++) out[i]!++;
+	return out;
+}
+
+// ------------------------------------------------------- custom bets
+
+export type CustomBetAuto = {
+	key: string;
+	label: string;
+	needs: "margin" | "line";
+	// 'a' is the first labelled side (yes / over), 'b' the second (no / under)
+	settle: (ctx: { games: GameScore[]; bestOf: number; winnerSide: Side }, params: { margin?: number; line?: number }) => "a" | "b" | null;
+};
+
+// The auto-derivable outcomes a member-made bet can settle itself from the
+// reported scores. Anything else settles by hand (creator, commissioner
+// override) or is voided for a refund.
+export const CUSTOM_BET_AUTOS: CustomBetAuto[] = [
+	{
+		key: "margin_game",
+		label: "A game is decided by N or more points",
+		needs: "margin",
+		settle: ({ games }, { margin }) => {
+			if (!margin || margin < 1) return null;
+			return games.some(([a, b]) => Math.abs(a - b) >= margin) ? "a" : "b";
+		},
+	},
+	{
+		key: "total_points",
+		label: "Total points in the match, over/under a line",
+		needs: "line",
+		settle: ({ games }, { line }) => {
+			if (line == null) return null;
+			const total = games.reduce((s, [a, b]) => s + a + b, 0);
+			return total > line ? "a" : "b";
+		},
+	},
+];
+
+export const customBetAuto = (key: string | null | undefined): CustomBetAuto | undefined => CUSTOM_BET_AUTOS.find((a) => a.key === key);
+
+// ----------------------------------------------------- custom awards
+
+// Who may hand out an instance of a member-made award: its creator, or the
+// commissioner. System awards have no creator and are commissioner-only.
+export const canGiveAward = (input: { commissioner: boolean; actorId: string; defCreatorId: string | null }): boolean =>
+	input.commissioner || (input.defCreatorId != null && input.defCreatorId === input.actorId);

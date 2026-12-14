@@ -2233,3 +2233,165 @@ create table if not exists post_blessings (
 	primary key (post_id, user_id)
 );
 create index if not exists post_blessings_user_idx on post_blessings (user_id);
+
+-- the league (league.ts): one private league per instance.
+-- members is the allowlist (affiliation is resolved in code, not stored);
+-- players is the roster; the ladder is derived from finished matches, so
+-- no ladder table exists. Bets escrow into their match's pool at placement
+-- and settle from the reported result; prop pools ride the same table with
+-- prop_key set and `side` holding the backed option.
+create table if not exists league_meta (
+	id int primary key,
+	name text not null,
+	updated_at timestamptz not null default now()
+);
+create table if not exists league_members (
+	user_id bigint primary key references users (id) on delete cascade,
+	added_by bigint references users (id) on delete set null,
+	created_at timestamptz not null default now()
+);
+create table if not exists league_players (
+	user_id bigint primary key references users (id) on delete cascade,
+	nickname text not null default '',
+	style text not null default '',
+	handicap int not null default 0,
+	created_at timestamptz not null default now()
+);
+create table if not exists league_tournaments (
+	id bigint primary key,
+	name text not null,
+	status text not null default 'open' check (status in ('open', 'finished', 'closed')),
+	champion_side text,
+	entrants jsonb not null default '[]'::jsonb,
+	created_by bigint references users (id) on delete set null,
+	created_at timestamptz not null default now(),
+	finished_at timestamptz
+);
+create table if not exists league_matches (
+	id bigint primary key,
+	kind text not null default 'singles' check (kind in ('singles', 'doubles')),
+	player_a bigint references users (id) on delete set null,
+	player_b bigint references users (id) on delete set null,
+	team_a jsonb,
+	team_b jsonb,
+	handicap_a int not null default 0,
+	handicap_b int not null default 0,
+	scheduled_at timestamptz,
+	best_of int not null default 5,
+	points_to_win int not null default 11,
+	status text not null default 'scheduled' check (status in ('scheduled', 'live', 'finished', 'cancelled')),
+	games jsonb not null default '[]'::jsonb,
+	live_a int not null default 0,
+	live_b int not null default 0,
+	winner_side text check (winner_side in ('a', 'b')),
+	post_id bigint references posts (id) on delete set null,
+	tournament_id bigint references league_tournaments (id) on delete cascade,
+	t_round int,
+	t_slot int,
+	seed_a int,
+	seed_b int,
+	settled boolean not null default false,
+	created_by bigint references users (id) on delete set null,
+	created_at timestamptz not null default now(),
+	finished_at timestamptz
+);
+create index if not exists league_matches_status_idx on league_matches (status, scheduled_at);
+create index if not exists league_matches_tournament_idx on league_matches (tournament_id, t_round, t_slot);
+create table if not exists league_bets (
+	id bigint primary key,
+	match_id bigint not null references league_matches (id) on delete cascade,
+	bettor_id bigint not null references users (id) on delete cascade,
+	side text not null,
+	prop_key text,
+	custom_bet_id bigint,
+	line numeric,
+	amount_cents bigint not null check (amount_cents > 0),
+	status text not null default 'open' check (status in ('open', 'won', 'lost', 'refunded')),
+	payout_cents bigint not null default 0,
+	created_at timestamptz not null default now()
+);
+create index if not exists league_bets_match_idx on league_bets (match_id, prop_key);
+create index if not exists league_bets_bettor_idx on league_bets (bettor_id, id desc);
+create table if not exists league_awards (
+	id bigint primary key,
+	user_id bigint references users (id) on delete cascade,
+	team_key text,
+	def_id bigint,
+	label text not null,
+	note text not null default '',
+	tournament_id bigint references league_tournaments (id) on delete set null,
+	awarded_by bigint references users (id) on delete set null,
+	created_at timestamptz not null default now()
+);
+create index if not exists league_awards_user_idx on league_awards (user_id, id desc);
+create table if not exists league_vote_windows (
+	id bigint primary key,
+	award text not null check (award in ('mvp', 'trash_talk')),
+	tournament_id bigint references league_tournaments (id) on delete cascade,
+	status text not null default 'open' check (status in ('open', 'closed')),
+	opened_by bigint references users (id) on delete set null,
+	created_at timestamptz not null default now(),
+	closed_at timestamptz
+);
+create table if not exists league_votes (
+	window_id bigint not null references league_vote_windows (id) on delete cascade,
+	voter_id bigint not null references users (id) on delete cascade,
+	choice_side text not null,
+	created_at timestamptz not null default now(),
+	primary key (window_id, voter_id)
+);
+
+-- member-made award definitions (league.ts): any member can define one;
+-- instances land in league_awards with def_id set. The glyph is a short
+-- text/emoji string stored with the definition — the custom-badge machinery
+-- is image-based and admin-run, the wrong shape for a family trophy shelf.
+create table if not exists league_award_defs (
+	id bigint primary key,
+	creator_id bigint not null references users (id) on delete cascade,
+	name text not null,
+	description text not null default '',
+	glyph text not null default '',
+	created_at timestamptz not null default now()
+);
+alter table league_awards add column if not exists def_id bigint references league_award_defs (id) on delete set null;
+
+-- member-made bets on a match (league.ts): a two-outcome question with its
+-- own parimutuel pool in league_bets (custom_bet_id set, side 'a' or 'b').
+-- auto_key/auto_params name an outcome derivable from the reported scores;
+-- without one the creator settles by hand, and voiding refunds the pool.
+create table if not exists league_custom_bets (
+	id bigint primary key,
+	match_id bigint not null references league_matches (id) on delete cascade,
+	creator_id bigint not null references users (id) on delete cascade,
+	question text not null,
+	label_a text not null,
+	label_b text not null,
+	auto_key text,
+	auto_params jsonb not null default '{}'::jsonb,
+	status text not null default 'open' check (status in ('open', 'settled', 'void')),
+	winner_option text check (winner_option in ('a', 'b')),
+	created_at timestamptz not null default now(),
+	settled_at timestamptz
+);
+create index if not exists league_custom_bets_match_idx on league_custom_bets (match_id, id);
+create index if not exists league_bets_custom_idx on league_bets (custom_bet_id) where custom_bet_id is not null;
+
+-- prize records (league.ts): a prize hangs on a tournament or a match and
+-- is a record only — real-world prizes move no money here. An Equicoin
+-- prize (amount_cents set) pays from its creator's wallet when the winner
+-- is recorded.
+create table if not exists league_prizes (
+	id bigint primary key,
+	tournament_id bigint references league_tournaments (id) on delete cascade,
+	match_id bigint references league_matches (id) on delete cascade,
+	name text not null,
+	description text not null default '',
+	amount_cents bigint,
+	winner_side text,
+	winner_user_id bigint references users (id) on delete set null,
+	created_by bigint not null references users (id) on delete cascade,
+	created_at timestamptz not null default now(),
+	awarded_at timestamptz
+);
+create index if not exists league_prizes_tournament_idx on league_prizes (tournament_id, id);
+create index if not exists league_prizes_match_idx on league_prizes (match_id, id);

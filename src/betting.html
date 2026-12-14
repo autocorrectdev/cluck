@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Betting · {{instance}}</title>
+<link rel="icon" type="image/png" href="/public/favicon.png">
+<style>
+	:root { --bg: #000; --panel: #16181c; --line: #2f3336; --text: #e7e9ea; --dim: #71767b; --blue: #1d9bf0; --red: #f4212e; --green: #00ba7c; --gold: #e2b719; }
+	* { box-sizing: border-box; }
+	body { margin: 0; background: var(--bg); color: var(--text); font: 15px system-ui, -apple-system, "Segoe UI", sans-serif; }
+	a { color: var(--blue); text-decoration: none; }
+	main { width: min(760px, 94vw); margin: 0 auto; padding: 28px 0 64px; }
+	h1 { font-size: 28px; margin: 0 0 6px; }
+	h2 { font-size: 19px; margin: 28px 0 10px; }
+	.dim { color: var(--dim); }
+	.small { font-size: 13px; }
+	.box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 12px; }
+	.btn { padding: 8px 18px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--text); font: inherit; font-weight: 700; cursor: pointer; white-space: nowrap; }
+	.btn:disabled { opacity: .5; cursor: default; }
+	input { padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; }
+	.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+	table { width: 100%; border-collapse: collapse; }
+	th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+	th { color: var(--dim); font-size: 13px; font-weight: 600; }
+	.pill { display: inline-block; padding: 1px 9px; border-radius: 999px; border: 1px solid var(--gold); color: var(--gold); font-size: 12px; font-weight: 700; }
+	#toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 18px; display: none; z-index: 9; }
+	.err { color: var(--red); }
+</style>
+</head>
+<body>
+<main id="main"><p class="dim">Loading…</p></main>
+<div id="toast"></div>
+<script>
+const csrf = (document.cookie.match(/(?:^|; )ct0=([^;]+)/) || [])[1] || "";
+const $ = (s, r) => (r || document).querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const usd = (c) => { const n = Number(c || 0); return (n < 0 ? "-$" : "$") + Math.floor(Math.abs(n) / 100).toLocaleString("en-US") + "." + String(Math.abs(n) % 100).padStart(2, "0"); };
+const when = (d) => d ? new Date(d).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "TBD";
+const odds = (o) => o == null ? "—" : Number(o).toFixed(2);
+async function api(action, body) {
+	const r = await fetch("/betting/api/" + action, { method: "POST", headers: { "content-type": "application/json", "x-csrf-token": csrf }, body: JSON.stringify(body || {}) });
+	const out = await r.json().catch(() => ({}));
+	if (!r.ok) throw new Error(out.error || "Something went wrong.");
+	return out;
+}
+function toast(msg, bad) { const t = $("#toast"); t.textContent = msg; t.style.display = "block"; t.style.color = bad ? "var(--red)" : "var(--text)"; clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = "none"), 3200); }
+
+function market(title, pool, sides, kind, extra, matchId) {
+	return '<div style="margin-top:10px"><b>' + title + '</b> <span class="dim small">pool ' + usd(pool.total) + "</span>" +
+		sides.map((s) => '<div class="row" style="margin-top:6px"><span style="flex:1">' + esc(s.label) + ' <span class="dim">@' + odds((pool.per.find((p) => p.side === s.side) || {}).odds) + '</span></span>' +
+			'<input style="width:90px" type="number" min="1" placeholder="$" id="in-' + matchId + "-" + kind + "-" + extra + "-" + String(s.side).replace(/[^A-Za-z0-9]/g, "") + '">' +
+			'<button class="btn" data-bet="' + matchId + "|" + kind + "|" + extra + "|" + esc(s.side) + '">Bet</button></div>').join("") + "</div>";
+}
+
+async function render() {
+	const d = await api("data");
+	const main = $("#main");
+	let h = "<h1>🎲 Betting — " + esc(d.name) + '</h1><p class="dim">Pool betting with Equicoins: winners split the whole pot. Betting closes when a match goes live. <a href="/sports">League →</a> · Balance: ' + usd(d.balance) + "</p>";
+	h += '<div class="box"><b>Your record:</b> wagered ' + usd(d.myStats.wagered) + " · net " + usd(d.myStats.net) + " · biggest win " + usd(d.myStats.biggestWin) + " · worst loss " + usd(d.myStats.worstLoss) + "</div>";
+	if (!d.matches.length) h += '<p class="dim">No matches open for betting right now.</p>';
+	for (const { match: m, pools } of d.matches) {
+		h += '<div class="box"><a href="/sports/match/' + m.id + '"><b>' + esc(m.a.label) + " vs " + esc(m.b.label) + "</b></a>" +
+			(m.a.handicap || m.b.handicap ? ' <span class="pill">handicap in effect</span>' : "") +
+			' <span class="dim small">' + when(m.scheduledAt) + " · best of " + m.bestOf + "</span>";
+		h += market("Match winner" + (pools.winner.seeded ? " (seeded odds)" : ""), pools.winner, [{ side: m.a.key, label: m.a.label }, { side: m.b.key, label: m.b.label }], "winner", "w", m.id);
+		for (const p of pools.props) h += market("Prop: " + p.label, p.pool, p.options.map((o) => ({ side: o, label: o })), "prop", p.key, m.id);
+		for (const c of pools.customs) h += market("🏷 " + c.question + ' <span class="dim small">league market</span>', c.pool, [{ side: "a", label: c.labelA }, { side: "b", label: c.labelB }], "custom", c.id, m.id);
+		h += "</div>";
+	}
+	h += "<h2>My bets</h2>" + (d.myBets.length ? "<table><tr><th>Match</th><th>Market</th><th>Bet</th><th>Status</th><th>Payout</th></tr>" +
+		d.myBets.map((b) => "<tr><td>" + b.matchId.slice(-6) + "</td><td>" + (b.propKey ? "prop: " + esc(b.propKey) : b.customBetId ? "league market" : "winner") + "</td><td>" + usd(b.amount) + " on " + esc(b.side) + "</td><td>" + b.status + "</td><td>" + (b.payout ? usd(b.payout) : "—") + "</td></tr>").join("") + "</table>" : '<p class="dim">No bets yet.</p>');
+	h += "<h2>Leaderboard</h2>" + (d.leaderboard.length ? "<table><tr><th>Bettor</th><th>Wagered</th><th>Net</th><th>Biggest win</th></tr>" +
+		d.leaderboard.map((r) => "<tr><td>@" + esc(r.screen_name) + "</td><td>" + usd(r.wagered) + "</td><td>" + usd(r.net) + "</td><td>" + usd(r.biggestWin) + "</td></tr>").join("") + "</table>" : '<p class="dim">No settled bets yet.</p>');
+	main.innerHTML = h;
+	document.querySelectorAll("[data-bet]").forEach((b) => b.onclick = async () => {
+		const [matchId, kind, extra, side] = b.dataset.bet.split("|");
+		const input = $("#in-" + matchId + "-" + kind + "-" + extra + "-" + side.replace(/[^A-Za-z0-9]/g, ""));
+		const cents = Math.round(Number(input.value) * 100);
+		if (!cents) return toast("Enter an amount first.", true);
+		const body = { matchId, amountCents: cents };
+		if (kind === "winner") body.side = side;
+		if (kind === "prop") { body.propKey = extra; body.option = side; }
+		if (kind === "custom") { body.customBetId = extra; body.option = side; }
+		try { await api("placeBet", body); toast("Bet placed."); render(); } catch (e) { toast(e.message, true); }
+	});
+}
+render().catch((e) => { $("#main").innerHTML = '<p class="err">' + esc(e.message) + "</p>"; });
+</script>
+</body>
+</html>
