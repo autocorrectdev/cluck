@@ -2029,3 +2029,13 @@ Places audited and left alone, with the reason:
   a real database; first live run is the NAS install. Watch: assign
   League to @DFPP in the panel, confirm @DFPP can create a match and
   that /admin gives it the client's not-found page.
+
+## Verification of the test-run (Dec 13)
+
+- Update script test-run in a throwaway worktree at `064f1f1` (the
+  pre-build HEAD an install applies onto, node_modules symlinked in):
+  exit 0, bundle + parse checks passed (10 scripts), all 20 payload
+  files byte-identical to HEAD `a53f2be`, NEW-FILES.txt empty (no new
+  files), and the 20 old files were backed up under
+  `backups/league-role-<timestamp>/`. The rollback block is the
+  established per-file pattern and was not force-triggered.
