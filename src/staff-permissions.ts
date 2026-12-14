@@ -23,6 +23,18 @@ export const isStaffRole = (role: string | null | undefined): boolean => role ==
 export const isAssignableRole = (role: string | null): boolean => role === null || isStaffRole(role) || role === "league";
 // the roles an admin can give or take permissions from
 export const GRANTABLE = ["moderator", "support"] as const;
+
+// The profile bio limit (rest.ts's updateProfileText): 160 for everyone.
+// Godmode accounts have no profile limits at all, and a league account
+// gets godmode's room for its bio only — the league account's profile is
+// the league's public face, and the league's own bio (league.ts) is
+// uncapped for the same reason. The exemption is the bio alone: a league
+// account's name, location and website keep the ordinary limits, and no
+// staff role gets it.
+export const BIO_LIMIT = 160;
+export const BIO_LIMIT_RAISED = 100_000;
+export const bioLimitFor = (role: string | null | undefined, godmode: boolean): number =>
+	godmode || role === "league" ? BIO_LIMIT_RAISED : BIO_LIMIT;
 export type GrantableRole = (typeof GRANTABLE)[number];
 
 type Permission = { group: string; label: string; role: Role; actions: string[] };

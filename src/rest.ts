@@ -8,7 +8,7 @@ import { blockedNameIn, blockedWordIn, forbiddenText, suspendForName } from "./n
 import { hateIn, hateInName } from "./hate";
 import { automodStrike } from "./moderation";
 import { NAME_MAX, hasBlockedPhrase } from "./settings";
-import { isStaffRole } from "./staff-permissions";
+import { bioLimitFor, isStaffRole } from "./staff-permissions";
 import { hashflagsJson } from "./hashflags";
 import { accountsRoute } from "./accounts";
 import type { Viewer } from "./auth";
@@ -129,9 +129,10 @@ async function profileRoute(path: string, viewer: Viewer, req: Request): Promise
 // /me). Keys are the web form's: name, description, location, url. Every
 // field is checked before any is saved; the message is for the person.
 export async function updateProfileText(viewer: Viewer, f: Record<string, string>): Promise<string | null> {
-	// godmode accounts write profiles without the length limits
+	// godmode accounts write profiles without the length limits; a league
+	// account gets godmode's room for its bio only (bioLimitFor)
 	const noLimits = isLocalSuperadminViewer(viewer);
-	const limits: Record<string, [string, number]> = { name: ["name", NAME_MAX], description: ["bio", noLimits ? 100_000 : 160], location: ["location", noLimits ? 100_000 : 30], url: ["website", noLimits ? 100_000 : 100] };
+	const limits: Record<string, [string, number]> = { name: ["name", NAME_MAX], description: ["bio", bioLimitFor(viewer.role, noLimits)], location: ["location", noLimits ? 100_000 : 30], url: ["website", noLimits ? 100_000 : 100] };
 	const changes: Record<string, string> = {};
 	for (const [field, [column, max]] of Object.entries(limits)) {
 		if (!(field in f)) continue;

@@ -2287,3 +2287,55 @@ league.
   package in `~/workspace/your_files/cluck-league-role/`, under the
   10 MB upload cap. The rollback block is the established per-file
   pattern and was not force-triggered.
+
+## League account bio over 160 (Dec 13, league-bio fix)
+
+Cole, setting @DFPP's profile bio: "it wont let me make a bio over 160."
+The league ENTITY's bio was already uncapped (`setBio` in league.ts);
+the cap he hit is the ACCOUNT profile bio in `updateProfileText`
+(src/rest.ts), which allowed 160 for everyone except godmode viewers
+(`isLocalSuperadminViewer` → 100_000). When cole said "make leagues bio
+size infinite," this is the bio he meant.
+
+- **Server** (src/rest.ts, src/staff-permissions.ts): the bio limit is
+  now `bioLimitFor(viewer.role, noLimits)` — godmode's 100_000 for
+  godmode viewers (unchanged) and for accounts with the league role;
+  160 for everyone else, staff roles included. Scoped to the bio only:
+  a league account's name, location and website keep the ordinary caps
+  (location 30, website 100 still keyed on the godmode flag alone).
+  `bioLimitFor`, `BIO_LIMIT` and `BIO_LIMIT_RAISED` live in
+  staff-permissions.ts next to the other role rules.
+- **Client finding — the dialog DOES cap, and only through the DOM.**
+  Checked against the pinned client build (fetched fresh into a
+  throwaway worktree, build aae434cee7a3; `bundle.SettingsProfile`):
+  the profile form renders the bio as
+  `maxLength:160, multiline:!0, name:"description"`, and the shared
+  text-input component forwards `maxLength` straight onto the DOM
+  textarea. Nothing else enforces it: `_handleChangeDescription` stores
+  `e.currentTarget.value` whole (no slicing), and `_handleSubmit`
+  validates only the birthdate. So the browser's own maxlength
+  attribute was the whole client-side gate.
+- **Client fix** (src/tidy.ts, src/shell.ts): `tidyData` gains a
+  `leagueBio` flag (shell passes `user?.role === "league"`), and
+  TIDY_SCRIPT — only when the flag is set — lifts any
+  `textarea[name="description"]` to `maxLength` 100000 as the tidy
+  observer runs. That covers typing and pasting, in the settings form
+  and anywhere else the editor renders. Non-league viewers get the
+  untouched dialog (and the server would refuse them anyway).
+- **Tests** (`scripts/test-league-bio.ts`, +10): `bioLimitFor` for
+  every role × godmode combination; `updateProfileText` itself —
+  a league viewer's 500-char bio passes the gate, a normal account and
+  moderator/support/admin accounts still get "description is limited
+  to 160 characters.", godmode's 500-char bio still passes, exactly
+  160 still passes, and a league account's over-long location/website
+  are still refused (rejection paths return before any database write,
+  so they run in the no-database unit suite; an accepted bio proceeds
+  to the write, which is where the suite stops it). Source pins hold
+  the rest.ts wiring and the tidy/shell flag path. Full suite:
+  **463 pass / 6 skip / 2 fail** against the 453 / 6 / 2 baseline —
+  +10, zero regressions (the 2 fails are the pre-existing oauth
+  network timeouts).
+- **Package:** `update-cluck-league-bio.sh` in
+  `~/workspace/your_files/cluck-league-bio/` (payload: src/rest.ts,
+  src/staff-permissions.ts, src/tidy.ts, src/shell.ts), with the
+  established checks plus a parse of TIDY_SCRIPT itself.
