@@ -2274,3 +2274,16 @@ league.
   database here. First live run is the NAS install; watch: schema
   migration on the existing league tables, @DFPP operating league 1,
   and one outsider-bet attempt with the toggle off and on.
+
+## Verification of the test-run (Dec 13, multi-league package)
+
+- Update script test-run in a throwaway worktree at `064f1f1` (the
+  pre-build HEAD an install applies onto, node_modules symlinked in):
+  exit 0, bundle + parse checks passed (10 inline scripts), all 22
+  payload files byte-identical to HEAD `3b846b0`, NEW-FILES.txt empty
+  (sports.html and betting.html already exist at the base), and the 22
+  old files were backed up under `backups/league-role-<timestamp>/`.
+  Package: `update-cluck-league-role.sh`, 1,433,012 bytes — one
+  package in `~/workspace/your_files/cluck-league-role/`, under the
+  10 MB upload cap. The rollback block is the established per-file
+  pattern and was not force-triggered.
