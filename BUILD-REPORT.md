@@ -2841,3 +2841,234 @@ bets.
   README: Betting tab loads with match cards; delete an untouched
   prop from League controls and watch it vanish; the auto-props
   checkbox sits in League settings, starting checked.
+
+## League pots: opening lines, seeding, escrow, cash out, unlimited money (Dec 14)
+
+One package (commit `93239dd`, payload = the diff from `f0dbe24`):
+cole's 21:50 asks (opening-line override, dashboard polish, pot
+seeding, unlimited-money flag) plus the same evening's additions —
+voided-event linger, creator/admin event deletion, mobile Sports /
+Betting nav, betting in the money history, the escrow account
+decision, the mobile pay-page payout preview, and cash out with the
+Your-position panel. Cole's steer over all of it: "just make it work
+like Kalshi" — Kalshi's user-facing behaviour decided every open
+choice; the plumbing stays parimutuel.
+
+### Opening-line override
+
+`league_matches.line_a` / `line_b` (nullable ints). `cleanLine` in
+league-math.ts validates: whole numbers, each 0–100, sum exactly
+100. Set at creation (sports.html create form gained A%/B% inputs;
+sportsApi `createMatch` validates and passes through `createMatchTx`)
+or from League controls (`matchLine` action, betting.html) on a
+scheduled match; `clear: true` removes it. `poolsForMatch`'s new
+`openingLine()` helper returns the override only while the winner
+market holds no bettor stakes and the match is scheduled — then the
+pool takes over exactly as before. `matchLine` refuses once any
+winner-market bet exists ("Bets are already in on the winner market —
+the pool sets the price now."). shapeMatch exposes `line` so the
+controls can show and edit it.
+
+### Pot seeding
+
+New table `league_market_seeds` (match_id / event_id nullable FKs
+with cascade, `market_key` — 'winner' | 'prop:<key>' |
+'custom:<id>' | 'event', seeded_by, amount_cents, status
+active/paid/returned, resolved_at). `marketSeed` action
+(commissioners, audited as `league_market_seed`): the seed is drawn
+from the acting account inside the market's own transaction pattern
+— `escrowIn` with idem `seed:<seedId>` — and refused unless the
+market is open for betting (winner: `bettingOpenFor`; props/customs:
+status open; events: status 'open'). `poolPayouts` gained a `bonus`
+parameter: winners split stakes + seed pro-rata (largest-remainder,
+as before); when the winning side has no backers the outcomes are
+refunds and the bonus is NOT distributed — `resolveSeedsTx` then
+returns it to the seeder (`seedback:` transfer) instead of marking
+it paid. Voids return seeds in full via `returnSeedsTx`, wired into
+match market voids, whole-match refunds, event voids, settlement
+unwind, and event deletion. `poolSummary` gained `houseCents`: the
+displayed pool total includes active seeds while per-side cents and
+percentages stay stake-only (a seed has no side); odds price off the
+enlarged total. Controls list each market's seeds ("league seed"
+lines) and the "(incl. $X league seed)" total.
+
+### The escrow account (cole's decision: yes)
+
+Inspection finding first: before this build, bets moved NO ledger
+rows at all — placeBet debited the wallet silently, settlement
+credited silently — which is why payment history showed nothing.
+Now all league money routes through a dedicated system account
+(`escrowAccount()` in money.ts): screen name `escrow`, name
+"Betting escrow", password_hash '!' (the non-login marker; creation
+refuses if a real account owns the name), status 'suspended' so it
+can never be resolved as a session account. Its wallet is created
+at 0 explicitly — `ensureWallet` hands every new wallet the
+instance starting balance, which would have broken the invariant
+by exactly that grant (the harness caught this: escrow read 600
+against 100 of holds). Stakes move bettor → escrow at placement
+(idem `bet:<betId>`), escrow → winners at settlement (`payout:`),
+escrow → bettors at void (`refund:`), seeds in/out as `seed:` /
+`seedback:`. Locking follows the placeBet deadlock lesson: in every
+flow the bettor/seeder wallet row locks before the escrow row, and
+balances are read on the transaction only. The invariant — escrow
+balance = Σ open stakes + Σ active seeds — is asserted at 12 points
+in the DB harness. `escrowAccountId()` (non-creating) lets the
+economy summary and the Money Console's richest list exclude it,
+the way they already exclude @money; its balance stays IN the
+circulation totals (it is real coins in transit, unlike @money's).
+
+### Betting in the money history
+
+`betTransferStates(transferIds)` (league.ts) derives each league
+transfer's state LIVE from the bet/seed rows — never a stored label:
+a `bet:` transfer reads open / won / lost / refunded / cashed from
+its bet row, `payout:` / `refund:` are terminal kinds, `seed:` /
+`seedback:` read the seed's status, `cashout:` carries the position's
+total stake. Three surfaces annotate from it: the Equicoins page
+activity feed (money-page.ts — HOLD while live, then "Bet won ·
+returned $X" style resolutions), the Money Console account history,
+and the Ads billing history (both consoles.ts, rendered as a pill in
+money-console.html / ads-console.html). The entries only annotate
+the single escrow movement, so a history total still reconciles
+with balance + outstanding holds; the harness pins balance deltas
+at every step (stake leaves once, payout lands once, void restores
+exactly).
+
+### Unlimited-money flag
+
+`users.unlimited_money` generalises the @money special case rather
+than forking it: `hasUnlimitedMoney(userId, db)` = the flag OR
+isMoneyAccount, and `sendMoney` / `debitWallet` consult it (an
+unlimited account skips both the balance check and the debit —
+money_wallets has a balance ≥ 0 CHECK, so skipping the debit is the
+only shape that works; credits still land normally). Admin console:
+`setUnlimitedMoney` action (Accounts permission group, audited as
+`set_unlimited_money`), a "Unlimited money" checkbox in the user
+page's Access box beside Never-sensitive. Money Console's account
+view now reports `unlimited` from the same helper. @DFPP ships
+flagged via a schema_steps-guarded block (`dfpp_unlimited_money`):
+it fires once, when the step first runs with a @DFPP present, so an
+admin's later toggle survives restarts — the harness proves both
+directions (delete step → migrate → flagged; unflag → migrate →
+still unflagged).
+
+### Cash out
+
+Bets snapshot their side's implied % at placement
+(`league_bets.entry_pct`): the pool's % if money is down, else the
+opening line (override, ladder split, or 100 ÷ sides for events).
+Price (league-math `cashOutPrice`): stake × (current % ÷ blended
+entry %), blended = stake-weighted entry across the position
+(`blendedEntryPct`), capped at stake × current odds (the win
+payout), floored at 0. Pure parimutuel EV is always the stake, so
+the counterparty is the league: `cashOutTx` credits the bettor from
+the house and reassigns the bets (`bettor_id` → house,
+`cashed_out_from`, `cash_out_cents` spread pro-rata, `cashed_out_at`)
+in one transaction; escrow is untouched (the stake stays held, only
+ownership moves), so the invariant holds. House choice: the @money
+feed account when the instance has one, else the league's first
+operator — on cole's instance that's @DFPP either way it resolves
+in practice (no feed account is configured, so the operator path is
+what runs). A later void refunds the CURRENT owner (the house);
+settlement pays the house. Refused once betting closes, settles or
+voids. The Your-position panel (betting.html match + event pages,
+sports.html match page) shows staked per outcome, current %,
+cash-out value and +/−, with the button in cole's format: "Cash
+Out, +$12.34" / "Cash Out, −$5.00". Money history shows the
+`cashout:` transfer with the position's stake, labelled "Cash out —
+<market>" with the +/− on the Equicoins page.
+
+### Event lifecycle
+
+`league_events.voided_at` is stamped by the void path;
+`bettingData` filters out events voided over an hour ago at read
+time (falling back to settled_at for pre-existing voids). Settled
+events are unaffected. controlsData deliberately does NOT filter —
+commissioners keep the delete path for vanished events. Deletion
+(`eventDelete`, audited): creator OR root/admin only — a league
+operator who didn't create the event is refused, which the harness
+pins. In one transaction: open/closed events refund every stake and
+return every seed through the void helpers first, then the row is
+deleted (bets and seeds cascade); setup/settled/void events just
+delete. The Delete button shows on the event page and in controls
+exactly when the payload's `canDelete` says the viewer qualifies.
+
+### Mobile nav and dashboard polish
+
+tidy.ts: Sports and Betting moved from `where: "both"` to
+`where: "nav"` — they were duplicated across the More menu and the
+settings rows but absent from the one surface phone users navigate
+by. Surfaces gained: the tidy-injected sidebar (desktop) and the
+mobile drawer, both fed by navLinks(). Surfaces unchanged: the
+legacy shell menu already includes nav entries, so the old client
+keeps them; nothing is duplicated anywhere now. Betting cards
+(betting.html): 264px-min grid, larger padding/radius, hover lift,
+a 30px leading-% headline on match and event cards, outcome rows
+aligned label / multiplier / % pill, hairline footer, sparklines
+capped to card width. Presentation only — no data, routing or
+click-target changes. The mobile pay-page payout preview was
+verified already present: the bet slip's preview line (estimate off
+the pool including the bet's own effect) updates on input, keypad
+and chip taps and rides inside the slip that becomes the mobile pay
+screen, so that steer needed no change.
+
+### Tests
+
+- Unit suite: 521 pass / 6 skip / 2 fail vs the 506/6/2 baseline —
+  the 2 fails are the pre-existing oauth network tests in
+  test-oauth-metadata.ts. The +15 are scripts/test-league-pots.ts:
+  cleanLine accept/refuse pins, lineOdds, poolPayouts with a seed
+  (pro-rata split incl. the largest-remainder cent, no-backer
+  refund leaving the seed undistributed, bonus 0 = old behaviour),
+  poolSummary houseCents (total and odds lift, stakes and % don't),
+  and the cash-out price pins (36→64 raw 1.78×, the win-payout cap
+  binding at 1.5625×, 64→36 at 0.5625×, unmoved line returns the
+  stake, blended entry weighting). scripts/test-league-pools.ts
+  expectations gained the pool's new houseCents field.
+- Database harness (scratch PostgreSQL 16, migrate from empty,
+  thrown away; scripts/test-league-pots-db.ts): 44/44 — the DFPP
+  schema-step grant and its non-reapplication; line create /
+  display / change / clear-to-ladder / refuse-after-bet; unlimited
+  seeding beyond balance with no debit; seed + two-sided bets →
+  settlement paying stakes + seed pro-rata with the HOLD resolving
+  to won/lost + a payout entry; no-winning-backers returning stakes
+  and seed; void returning a normal account's seed and stakes; prop
+  void; seed-after-close refused; insufficient-balance refused with
+  nothing moved; flag on → seed succeeds, flag off → refused again;
+  voided event present at +59 min, gone from bettingData at +61,
+  still in controlsData; creator deletes, non-creator operator
+  refused, admin deletes another's, open-event deletion refunds
+  stakes and seed first, settled-event deletion; entry_pct
+  snapshots (25 from the override line, 50 mid-pool); the position
+  panel's numbers (blended 37.5%, cash-out capped at the 3000¢ win
+  payout, +1000¢); cash out crediting once, moving ownership to the
+  house, paying the house at settlement, refunding the house on
+  void, refused after close; event cash out 500¢ → 670¢. The escrow
+  invariant (escrow balance = open stakes + active seeds) is
+  asserted after every money-moving step.
+- Neighbouring suites re-run against the same scratch database:
+  test-league-markets-db.ts 11/11, test-money-api, test-money-move
+  and test-money-shop all pass — the escrow rerouting didn't move
+  any existing balance behaviour.
+
+### Verification of the test-run (Dec 14, league-pots package)
+
+- Update script test-run in a throwaway worktree at `f0dbe24` (the
+  HEAD cole's install applies onto, node_modules symlinked in):
+  exit 0, the script's own bundle check passed, parse check passed
+  (13 scripts: the 10 console pages' inline scripts plus the
+  badges, tidy and theme page scripts), all 19 payload files
+  byte-identical to HEAD `93239dd`, NEW-FILES.txt lists exactly the
+  two new test scripts, and the 17 pre-existing files were backed
+  up under `backups/league-pots-<timestamp>/`. Package:
+  `update-cluck-league-pots.sh`, 1,556,790 bytes — in
+  `~/workspace/your_files/cluck-verification-builder/`, under the
+  10 MB upload cap, alongside README-league-pots.txt.
+- Not proven until cole's live install: @DFPP arriving flagged (the
+  schema step fires on his existing database, where @DFPP exists —
+  the harness proves the mechanism on a scratch one); the escrow
+  account's first creation under live traffic; the Your-position
+  panel and cash-out round trip in the real client; the HOLD labels
+  on the real Equicoins page; Sports/Betting in the phone drawer;
+  and the seeded-pool numbers on a live match. First live checks
+  are in the README.
