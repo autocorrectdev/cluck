@@ -2683,3 +2683,29 @@ league-role denial, setup refusing bets, open/bet/escrow balances,
 late outcome with pools untouched, close, settle paying the whole
 1100¢ pool to the winning 300¢ stake, void refunding in full, the
 market payload carrying the chart, and a match bet landing).
+
+## Verification of the test-run (Dec 14, verification-builder-fix package)
+
+- Update script test-run in a throwaway worktree at `03b6935` (the
+  Verification Builder HEAD an install applies onto, node_modules
+  symlinked in): exit 0, bundle check passed, parse check passed
+  (13 scripts: the 10 console pages' inline scripts plus the badges,
+  tidy and theme page scripts), all 19 payload files byte-identical
+  to this build's HEAD, NEW-FILES.txt lists exactly the one file the
+  base lacks (scripts/test-league-events.ts), and the 18 pre-existing
+  files were backed up under
+  `backups/verification-builder-fix-<timestamp>/`. Package:
+  `update-cluck-verification-builder-fix.sh`, 1,139,395 bytes — in
+  `~/workspace/your_files/cluck-verification-builder/`, under the
+  10 MB upload cap.
+- Database verification (scratch PostgreSQL 16, local, thrown away):
+  migrate from empty (this caught the schema forward reference and
+  the placeBet deadlock before either shipped), the pulse harness
+  (threw before, 200 after), and the events harness (30/30 checks —
+  see the entry above). None of this ran on the NAS; the live checks
+  are cole's: after the rebuild, (1) a gifted seal holds its colour
+  in the timeline and its sheet shows the gift colour, (2) a badge
+  granted with extras shows them in the list and the coin gift lands
+  once, (3) Instance Pulse opens with its river, (4) a custom event
+  can be created in setup, opened, bet on, and settled, and a match
+  bet lands without a ten-second stall.
