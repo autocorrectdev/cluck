@@ -2340,6 +2340,105 @@ size infinite," this is the bio he meant.
   src/staff-permissions.ts, src/tidy.ts, src/shell.ts), with the
   established checks plus a parse of TIDY_SCRIPT itself.
 
+## Verification Builder: gifted checkmarks (Dec 14)
+
+Cole: "build something for godmode that is a verification builder
+with this style of badge that can gift other users checkmark accounts
+(like a teal checkmark, also let them decide what is said here as an
+example: This account is Premium because it's an affiliate of @DFPP
+on Cluck!). It can gift any user a checkmark for any reason, make it
+the X style checkmarks and add a color picker." Commit `0e90160`.
+
+- **The power** (src/superadmins.ts): new registry key
+  `verification_builder` ("Verification Builder (gift custom
+  checkmarks)"), added to ROOT_DEFAULT_POWERS next to `avatar_gift` —
+  root-scoped by default, openable to members from the Permissions
+  tab; the root holds it by the floor, as always. Portal actions
+  `builderList` / `builderGrant` / `builderRevoke` are mapped to it
+  in POWER_OF (src/godmode.ts), and every change writes an audit row.
+  The root account is refused as a target (it already has every mark).
+- **Storage** (src/schema.sql): new table `builder_badges` — user_id
+  PK (one badge per account; granting again upserts), color (hex
+  check), label (1–200 chars), granted_by, timestamps. The name is
+  NOT `custom_badges`: that table already exists and means the image
+  badges worn after a name. Validators `cleanBuilderColor` /
+  `cleanBuilderLabel` live in godmode.ts and mirror the SQL checks.
+- **How it reaches the client** (src/users.ts, src/model.ts):
+  userCols gains a subquery that rides the badge onto every user
+  object as `builder_badge`, through the same path as the other badge
+  data. model.ts: `isVerified` counts a builder badge on its own (so
+  the client draws its seal in posts, profiles, lists, hover cards —
+  everywhere a checkmark renders), `verifiedSince` takes the gift
+  date, and `verificationInfo` returns the granter's own text as the
+  whole sheet (no stock line, no "Learn more" appended), with
+  @handles in the text linked like the affiliate line links the
+  organisation. Display precedence: the builder badge's colour and
+  text win over the account's own verified_type story; the underlying
+  verified_type itself is untouched, and accounts without a builder
+  badge serialize exactly as before.
+- **The colour** (src/badges.ts): the client draws the seal in its
+  own blue or gold; the colour travels through the existing badges
+  endpoint as a `custom` field, and BADGES_SCRIPT repaints the seal
+  (color + path fill, !important) wherever it draws the extras, with
+  the stale-repaint cleanup in forget() following the translator
+  globe's pattern. An account whose ONLY mark is a builder badge now
+  also gets an endpoint entry (previously the endpoint only answered
+  for accounts with extra badges, a gold globe, or hidden labels).
+- **The tab** (src/godmode-console.html): "Verification Builder" in
+  the portal nav. Grant/edit form (handle, colour picker + hex field
+  kept in sync, label up to 200 chars, live preview with the X seal
+  filled in the chosen colour), then the list of granted badges with
+  edit and revoke. No holder-side surface: the gifted account just
+  wears it; /account/perks is untouched.
+- **Tests:** full suite **470 pass / 6 skip / 2 fail** against the
+  463 / 6 / 2 baseline — +7, zero regressions (the 2 fails are the
+  pre-existing oauth network tests). New: test-checkmarks.ts gains
+  builder-alone-verified, sheet-text-with-linked-handles, and
+  precedence-over-affiliate cases; test-verification-builder.ts pins
+  the colour/label validators (hex normalisation, the 200-char cap
+  counted in characters, not bytes).
+- **Package:** `update-cluck-verification-builder.sh` in
+  `~/workspace/your_files/cluck-verification-builder/` (830,590
+  bytes, under the 10 MB upload cap), README.txt alongside. Payload
+  base is `6461905` — the range `6461905..0e90160` minus
+  BUILD-REPORT.md — chosen deliberately: HEAD already contained the
+  league-bio fix (commits 4bc14bc + e5fe549), but its standalone
+  package was never a confirmed install (cole: "wrap that in the
+  next build we do"), so this package's 15 full-file payloads include
+  the four bio-fix files (src/rest.ts, src/staff-permissions.ts,
+  src/shell.ts, src/tidy.ts) alongside the builder's files, and the
+  README says the bio fix rides along. The word "godmode" appears in
+  neither the README nor the installer's prose (payload file names
+  aside).
+- **Not proven here:** the seal repaint against the real client (the
+  client build is pinned and fetched per instance; the repaint follows
+  the translator-globe precedent but only a live page proves the
+  client's seal takes the fill), and the DB behaviours (grant upsert,
+  revoke, the sheet on a real profile) — schema and queries follow
+  codebase conventions and the bundle builds, but nothing ran against
+  a live Postgres. First live check after install: grant a badge to a
+  test account, hard-refresh, confirm the coloured seal in a post and
+  on the profile, tap it for the sheet text, then revoke and confirm
+  the account is back to its old state.
+
+## Verification of the test-run (Dec 14, verification-builder package)
+
+- Update script test-run in a throwaway worktree at `6461905` (the
+  payload base an install applies onto, node_modules symlinked in):
+  exit 0, bundle check passed, parse check passed (12 scripts: the 10
+  console pages' inline scripts plus the badges and tidy page
+  scripts), all 15 payload files byte-identical to HEAD `0e90160`,
+  NEW-FILES.txt lists exactly the two files the base lacks
+  (scripts/test-league-bio.ts, scripts/test-verification-builder.ts),
+  and the 13 pre-existing files were backed up under
+  `backups/verification-builder-<timestamp>/`.
+- The rollback path was exercised for real on the first attempt: a
+  double-escaped regex in the generated parse-check script failed the
+  check, the installer restored the old files by itself and exited 1,
+  and the worktree came back clean. The generator was fixed (the
+  parse-check source is now embedded from a real file instead of an
+  escaped string) and the rerun above is with the shipped package.
+
 ## Verification of the test-run (Dec 13, league-bio package)
 
 - Update script test-run in a throwaway worktree at `6461905` (the
