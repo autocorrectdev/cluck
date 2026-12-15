@@ -2709,3 +2709,135 @@ market payload carrying the chart, and a match bet landing).
   once, (3) Instance Pulse opens with its river, (4) a custom event
   can be created in setup, opened, bet on, and settled, and a match
   bet lands without a ten-second stall.
+
+## Betting tab crash hotfix, prop-market deletion, auto-props toggle (Dec 14)
+
+One package (commit `f09343f`, payload = the diff from `81ebe43`):
+the crash fix cole hit minutes after installing the fix package,
+plus two league features he asked for in the same breath.
+
+### The crash — root cause
+
+Live on the Betting tab: "Cannot read properties of undefined
+(reading 'per')". The object is the match card in the markets grid
+(`tabMarkets` → `matchCard` in src/betting.html); the state is ANY
+league with a scheduled match; the payload path is
+`bettingData` → `matches[].pools.winner`.
+
+`poolsForMatch` sends the winner pool itself as `pools.winner`
+(`{ total, seeded, per, open }`) — and every other reader honours
+that: the match page's `poolsCards` passes `pool: pools.winner`,
+the Sports page's match view does the same, the controls tab hands
+`x.pools.winner` to `marketRow` as the pool. The card grid was the
+one place written as if the winner arrived wrapped: it read
+`pools.winner.pool.per` (and `.pool.total` for the footer).
+`pools.winner.pool` is undefined, so the first match card threw and
+the grid — the Betting tab's home view — never rendered.
+
+The suspected setup-state custom event is cleared by the audit:
+`shapeEvent` attaches `poolSummary(...)` in every lifecycle state
+(setup included — zero bets and zero outcomes summarise to
+`{ total: 0, seeded: false, per: [] }`), and `controlsData`'s events
+do the same. No server payload was missing a pool; the one wrong
+dereference was the whole bug.
+
+### The fix, both sides
+
+- Client: `matchCard` reads `pools.winner` as the pool it is. Every
+  other pool read on src/betting.html and src/sports.html is
+  defensive now — `(o.pool && o.pool.per) || []`,
+  `(ev.pool && ev.pool.total) || 0`, the same shape throughout
+  (market cards, event card/page/slip, controls rows) — so a single
+  malformed entry degrades to an empty market instead of taking the
+  tab down.
+- Server: league.ts gains `emptyPool()` (`poolSummary([], [])`),
+  `ensurePool` (fills a missing `.pool` on market/event objects) and
+  `ensurePools` (the same for a match's three families; the winner
+  entry IS the pool, so it is checked for the pool's own fields).
+  Applied at the assembly points — `poolsForMatch`'s return,
+  `shapeEvent`, `controlsData`'s events — so the contract "every
+  market object carries a pool" is enforced where payloads are
+  built, not just hoped for. Pools that exist are returned
+  untouched: no pool math or displayed number changes anywhere.
+
+### Prop-market deletion (League controls)
+
+Props are definitions (league-math's PROPS), synthesised per match
+by `poolsForMatch`; their per-match record is the new
+`league_market_removals` table (mirrors `league_market_closures`).
+A removal row makes the prop absent from every payload — match
+page, league page, controls, betting data — not closed, not voided.
+
+- New betting API action `marketDelete`, same permission path as
+  `marketVoid` (getMatch + the match's league commissioner check).
+  It refuses the winner market and non-prop keys outright.
+- In the transaction (match row locked): it counts EVERY bet ever
+  placed on that prop for that match; any bet at all refuses with
+  "That market already has bets on it — void it instead to refund
+  them. Only a market with no bets can be deleted." Zero bets: the
+  removal row is inserted and any closure row for the market is
+  cleaned up. Audit `league_market_delete`.
+- `placeBet` refuses a prop the league deleted ("That market has
+  been deleted by the league."), so an invisible market can't take
+  money through the API either.
+- Client: prop rows in the controls tab gain a Delete button next
+  to Close/Void (`data-mdelete`, wired like `data-mvoid`).
+
+### Auto-props league toggle
+
+Cole's Dec 13 league settings gain a sibling: `leagues.auto_props`
+(default true — existing behaviour). Because props are synthesised
+at read time, a read-time gate would have stripped props from
+existing matches on flip, which cole's spec forbids; instead
+`createMatchTx` reads the league's flag once and stamps it onto
+the match as `league_matches.props_enabled`, and `poolsForMatch`
+offers the three props only where the stamp is on. All match
+creation (one-off, rematch, tournament rounds) flows through
+`createMatchTx`, so the stamp is universal. `placeBet` also refuses
+prop bets on a no-props match ("That market isn't offered on this
+match."). The toggle rides the existing settings surface:
+`leagueMeta.autoProps`, the `setToggles` action, and a checkbox in
+the Sports League settings tab next to outsider betting / biggest
+bets.
+
+### Tests
+
+- Unit suite: 506 pass / 6 skip / 2 fail vs the 498/6/2 baseline —
+  the 2 fails are the pre-existing oauth network tests in
+  test-oauth-metadata.ts. The +8 are scripts/test-league-pools.ts:
+  the empty pool's shape, poolSummary's math pinned (totals, odds,
+  implied percentages, refunded stakes excluded), and the ensure
+  helpers fed a setup-state event and a pool-less match, asserting
+  well-formed pools out and untouched numbers for real pools.
+- Database harness (scratch PostgreSQL 16, migrate from empty,
+  thrown away; scripts/test-league-markets-db.ts, standalone like
+  the other DB suites): 11/11 — a fresh match is stamped
+  props_enabled and seeds all three props; deleting an empty prop
+  removes it from the match payload, controlsData and bettingData;
+  a bet on the deleted prop is refused; deleting a prop holding a
+  bet is refused pointing at Void, market and bet intact; a
+  non-commissioner is denied and the winner market is undeletable;
+  the toggle off gives a new match the winner market only, leaves
+  the existing match's markets exactly as they were, refuses prop
+  bets on the no-props match, and turning it back on restores props
+  for later matches.
+
+### Verification of the test-run (Dec 14, betting-pool-fix package)
+
+- Update script test-run in a throwaway worktree at `81ebe43` (the
+  HEAD cole's install applies onto, node_modules symlinked in):
+  exit 0, bundle check passed, parse check passed (13 scripts: the
+  10 console pages' inline scripts plus the badges, tidy and theme
+  page scripts), all 6 payload files byte-identical to HEAD
+  `f09343f`, NEW-FILES.txt lists exactly the two new test scripts,
+  and the 4 pre-existing files were backed up under
+  `backups/betting-pool-fix-<timestamp>/`. Package:
+  `update-cluck-betting-pool-fix.sh`, 517,015 bytes — in
+  `~/workspace/your_files/cluck-verification-builder/`, under the
+  10 MB upload cap, alongside README-betting-pool-fix.txt.
+- Not proven until cole's live install: the Betting tab rendering
+  in the real client, the Delete button's round trip, and the
+  settings toggle in the Sports page. First live checks are in the
+  README: Betting tab loads with match cards; delete an untouched
+  prop from League controls and watch it vanish; the auto-props
+  checkbox sits in League settings, starting checked.
