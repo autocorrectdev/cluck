@@ -2456,3 +2456,230 @@ the X style checkmarks and add a color picker." Commit `0e90160`.
 - First live check after the NAS install: sign in as @DFPP, edit the
   profile, paste a bio over 160 characters and save; then confirm a
   normal account's editor still stops at 160.
+
+## Gifted-checkmark colour fix, badge extras, custom events, Instance Pulse fix (Dec 14)
+
+Four deliveries in one package (payload = the diff from the
+Verification Builder HEAD `03b6935` to this build's HEAD), because
+they landed together: commits `f73378a` (colour fix), `e995b28`
+(extras), `3dcf86a` (custom events), `b503cb1` (pulse).
+
+### The flicker and the blue sheet seal — root cause
+
+The gifted seal had two painters on two clocks, and one surface no
+painter reached:
+
+- The theme script's `paintChecks` (src/themes/client.ts) runs on a
+  ~150 ms tick and paints every `svg[data-testid="icon-verified"]`
+  the viewer's accent colour — the default blue `#1d9bf0` resolves
+  even with no custom theme, so this fired for every viewer. It never
+  skipped seals the badges script had stamped `data-xitter-custom`.
+- The badges script (src/badges.ts) repainted gifted seals the gift
+  colour behind a 120 ms debounce, and its MutationObserver watched
+  only childList/characterData — a client re-render that merely reset
+  a seal's inline styles (no node changes) went unnoticed until some
+  unrelated change triggered a scan.
+- The verification sheet's seal lives in the modal layer (`#layers`),
+  outside every container the badges scan walks, so nothing ever
+  painted it; the theme script's blue won there permanently.
+
+### The fix
+
+- `paintChecks` now skips any seal carrying `data-xitter-custom`
+  (the same shape as its existing keptCheck skip for gold/grey
+  seals). The badges script is the gifted seal's only painter.
+- The badges script paints through a value-guarded `paintSeal`: it
+  writes color/fill only when they differ, so a repair pass can't
+  loop on its own mutations. The observer now also watches `style`
+  attribute changes; every mutation callback first runs a synchronous
+  repair pass over all stamped seals (a microtask — before the
+  browser paints, so a client style-reset never reaches the screen),
+  and full scans are scheduled on requestAnimationFrame instead of
+  the 120 ms timer.
+- The sheet: a capture-phase click listener records whose seal was
+  tapped (the account of the enclosing name box); a new sheet pass
+  paints loose seals inside `#layers`/`[role="dialog"]` for that
+  account, falling back to the profile path's account on profile
+  pages, and queues the badges fetch when the account is unknown.
+- Surfaces now carrying the colour: timeline, profile header, user
+  cells/lists, hover cards, the side-nav account switcher (all via
+  the existing container scan), and the verification sheet (new).
+  Non-holders are untouched: no badge, no `custom` payload entry, no
+  behaviour change; ordinary blue/gold seals serialize and render
+  exactly as before.
+- Verified by construction and tests, NOT on a live client — only
+  cole's install proves the repaint and the sheet colour in the real
+  renderer. First live check: grant a badge to a test account,
+  hard-refresh, watch a gifted seal in the timeline (steady, no
+  flicker), open its sheet (gift colour, not blue), revoke (original
+  check back).
+
+### Badge extras (grant-form checkboxes, stored per badge)
+
+`builder_badges` gains `extras` (jsonb), `gift_paid_cents`,
+`gift_paid_at`. The console's grant/edit form gains an Extras
+section; the badge list shows the extras and the gift's paid state;
+audit rows record the extras and the gift outcome. Revoking deletes
+the row — every extra ends with it, except coins already paid.
+
+- LONG BIO: the holder gets the raised bio limit. The badge now
+  rides the session viewer too (auth.ts `viewerCols` gained the same
+  subquery `userCols` has, extras included), so rest.ts reads
+  `viewer.builder_badge?.extras?.bio` into the existing `bioLimitFor`
+  call — no new query, and the no-database suite's "rejections never
+  touch the DB" contract holds. The tidy editor lift's flag is
+  renamed `leagueBio` → `longBio` and is fed by the league role OR
+  the badge extra.
+- EQUICOIN GIFT: an amount the granter types (parsed with money.ts
+  `parseAmount` semantics, stored as cents). Paid once — on the
+  insert path of a grant only, never on edit — by the money account
+  through `sendMoney` with a per-grant idempotency key. A payment
+  that can't go out (money off, no money account, holder IS the
+  money account) never blocks the badge; `gift_paid_*` and the audit
+  row say what happened.
+- RADAR + UPLOAD BOOST: the gates are `canUse`'s keyword caps
+  ("radar" in business.ts's saved-search cap; "rate_limits" in
+  media.ts's upload caps), and `canUse` is synchronous and
+  settings-shaped, so the badge's powers are mirrored into a new
+  settings group `builder_powers` (userId → keys) by the grant,
+  edit and revoke actions (`syncBuilderPowers`); `canUse`'s
+  non-member branch now unions `hasPerk(...) || hasBuilderPower(...)`
+  with `BUILDER_POWER_KEYS = ["radar", "rate_limits"]`. The badge row
+  stays the source of truth; provenance stays separate from
+  `user_perks` (whose key list is cosmetic-only by design), so a
+  revoke takes back exactly what the badge gave.
+- GLOW SEAL: per-badge (cole corrected a brief central-control
+  amendment back to per-badge the same evening). The badges endpoint
+  carries `glow: true` on the `custom` payload; the page script sets
+  `data-xitter-glow` and a stylesheet animates a drop-shadow pulse in
+  the seal's own colour — filter only, never fill, with a
+  prefers-reduced-motion off switch, so it cannot reintroduce the
+  flicker.
+- CUSTOM HASHFLAG — DROPPED, not built: hashflags (src/hashflags.ts)
+  are instance-global per hashtag and asset-based (an emoji image or
+  Lottie served to everyone via /1.1/hashflags.json); there is no
+  per-author rendering path in the client and the spec's text-only
+  input has no asset to serve. Inventing a gate would have meant a
+  new client rendering system, so the extra was dropped rather than
+  faked.
+
+### Custom events (leagues)
+
+Cole's ask, corrected twice the same evening: not match markets —
+free-standing joke/prop events ("will X kiss Y"), created by the
+league, bet on like the match pools, Kalshi-style in presentation.
+
+- PERMISSIONS, verified end to end first (the fourth addition's
+  step 1): root @a and instance admins already run every league —
+  `leagueAccess` passes `isRootViewer` separately into
+  `resolveAccess`, which grants commissioner before any membership
+  check, and admins via `isLeagueCommissioner`; a league-role
+  account is commissioner only where it operates; the Betting
+  controls tab shows iff the same `access.commissioner` is true, and
+  every market action re-checks `needCommissioner` server-side. No
+  gap existed at either layer for match markets; the events use the
+  identical path. Ordinary members still create nothing.
+- MODEL: `league_events` (question, status setup/open/closed/
+  settled/void, winner), `league_event_outcomes` (key/label/
+  position — outcomes are added over the event's life, so bets name
+  the key), `league_event_snapshots` (implied % per outcome + pool
+  total). Bets ride `league_bets` with a new `event_id` column and
+  `match_id` nullable; side = the outcome key. Settlement pays
+  through the existing `poolPayouts`, voiding through
+  `refundOutcomes`, pools summarise through `poolSummary`, escrow
+  through `debitWallet`/`creditWallet` — no parallel money code.
+  Wagering access is the match rule (member, or public league with
+  outsider betting on). The schema block sits at the END of
+  schema.sql: the tables reference `leagues`, which the file only
+  creates in its later multi-league section — the first harness
+  migrate from empty caught the forward reference (on the live
+  database, where `leagues` exists, it would have applied fine; a
+  fresh install would have failed).
+- LIFECYCLE: created in setup (no betting; opening needs ≥2
+  outcomes), opened by hand, closed/reopened by hand, settled on a
+  chosen outcome or voided with full refunds. Outcomes can be added
+  in setup, open or closed; after settlement they are fixed. A
+  snapshot is recorded when betting opens, on every bet, and when
+  an outcome is added while open/closed.
+- PRESENTATION (cole's three Kalshi references): the Open markets
+  tab is a card grid — matches and events together; each card has
+  the title, leading outcomes with multiplier + % pill, the pool,
+  and a sparkline where history exists (events only; match markets
+  have no snapshot history, so their cards ship clean rather than
+  inventing data). An event's page: outcome rows (multiplier + %
+  pill, colour-keyed to the chart), the implied-% history chart
+  rendered server-side as inline SVG (`eventChartSvg` in
+  league-math; All/1D/1H tabs appear only when those windows of the
+  recorded history have a line in them), and a bet slip — outcome
+  toggles, big amount, quick chips (10/50/100/500/Max), the balance,
+  and a live payout-if-right estimate from `estimatePayout`
+  (league-math: the settlement split with the new stake counted in
+  both totals; unit tests pin it against `poolPayouts` on fixed
+  pools). Desktop shows graph + slip side by side; on mobile the
+  page is graph-first, tapping an outcome row opens the slip as a
+  pay page (outcome preselected, big amount, on-screen keypad,
+  slide-to-buy — only a completed slide places the bet, a short one
+  snaps back), and back returns to the graph with its state intact.
+  Match markets keep their existing inline bet rows on their own
+  page — they don't render through the event component, so the
+  chart and slip are events-only for now (follow-up, not a second
+  chart system).
+- PROOF: the unit suite covers the permission composition, outcome
+  keys, the estimate against settlement, pool percentages, and the
+  chart; the database harness (below) ran the whole lifecycle
+  against the real API.
+
+### Instance Pulse — (a) proven and fixed
+
+Cole's symptom: opening the tab "just says something went wrong" —
+the action throws. Proven with a scratch PostgreSQL 16 and the real
+`godmodeApi`: the pulse action's logins stream joins `login_events`
+to `users` and selected a bare `created_at`; both tables have that
+column, so Postgres refused the query ("column reference
+\"created_at\" is ambiguous") and the portal showed its generic
+error. The other four streams qualify their timestamps or read one
+table. Fix: the stream selects `e.created_at` (one word). The same
+harness then returns 200 with all five streams merged, newest
+first.
+
+### Instance Pulse — (b) suspicious, not proven broken
+
+- The audit's prime suspect is CLEARED by the harness run: the pulse
+  action's two `sql.array(...)` calls (and unfollowAll's two) use
+  the codebase's cast form `sql.array(...)::text[]` and executed
+  fine. They are not the bare-after-IN form that broke the FYP.
+- Soft spots, noted not fixed: the console paints the river once and
+  never refreshes despite the "live river" framing, and the
+  per-stream limits (80/40/25/25/40) make the merged river a sample,
+  not a complete log. Neither throws; changing either is a product
+  call, not a repair.
+
+### Found by the events harness: placeBet's balance deadlock
+
+`placeBet` read the post-bet balance via `balanceOf` on the shared
+pool, inside the bet transaction. `balanceOf` first upserts the
+wallet (`ensureWallet`); the upsert's speculative insert waits on
+the wallet row lock the bet transaction itself holds (debitWallet's
+select-for-update) — a cross-connection deadlock that only the 10 s
+lock timeout breaks, on every bet. Proven live on the event path
+(identical lines); both `placeBet` and `placeEventBet` now read the
+balance on the transaction. Whether this ever fired on the NAS is
+unknown — the league DB layer had never been live-tested — but at
+family scale it would have hit the Christmas tournament's first bet.
+
+### Tests
+
+Unit suite: 498 pass / 6 skip / 2 fail, against the 470/6/2 baseline
+(the 2 fails are the pre-existing oauth network tests). New: extras
+validation + power mapping (test-verification-builder), a badge
+with extras keeping its sheet (test-checkmarks), badge long-bio
+gate + rewired tidy/rest pins (test-league-bio), and
+test-league-events (permissions, outcome keys, estimate vs
+settlement, pool percentages, chart). Database harness (scratch
+PostgreSQL 16, migrate from empty): pulse threw before the fix and
+returned 200 after; the events run passed all 30 checks (creation
+permissions incl. root on a foreign league and a non-operator
+league-role denial, setup refusing bets, open/bet/escrow balances,
+late outcome with pools untouched, close, settle paying the whole
+1100¢ pool to the winning 300¢ stake, void refunding in full, the
+market payload carrying the chart, and a match bet landing).
