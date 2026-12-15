@@ -169,6 +169,11 @@ export const THEME_SCRIPT = String.raw`(function(){
 		var fill=accentGradUrl(),color=resolved.solid;
 		document.querySelectorAll('svg[data-testid="icon-verified"]').forEach(function(svg){
 			if(svg.closest("[data-xitter-badges],[data-xitter-frame],[data-xitter-framed],.xitter-deco,[data-xitter-decor-bg]"))return;
+			// a gifted builder checkmark is the badges script's to paint:
+			// repainting it the accent colour here, on this script's own
+			// clock, is what made gifted seals flicker between the gift
+			// colour and blue
+			if(svg.hasAttribute("data-xitter-custom"))return;
 			if(keptCheck(svg))return;
 			svg.setAttribute("data-xitter-tinted","");
 			svg.style.setProperty("color",color,"important");

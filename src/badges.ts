@@ -15,13 +15,14 @@ import { toUser, userCols } from "./users";
 // only accounts that wear more than one badge, a gold translator globe
 // (X's yellow "moderator" globe, recoloured for translator moderators),
 // a label the client's one slot hid, or a gifted builder checkmark the
-// page script recolours (custom: its colour and its sheet text)
+// page script recolours (custom: its colour, its sheet text, and glow
+// when the badge's extras carry it)
 export async function extraBadges(viewerId: string, url: URL): Promise<Response> {
 	const names = [...new Set((url.searchParams.get("names") ?? "").split(",").map((n) => n.trim().toLowerCase()).filter((n) => {
 		const at = n.indexOf("@");
 		return at < 0 ? STAFF_HANDLE.test(n) : STAFF_HANDLE.test(n.slice(0, at)) && /^[a-z0-9.-]{1,253}(?::\d{1,5})?$/.test(n.slice(at + 1));
 	}))].slice(0, 50);
-	const out: Record<string, { badges: { url: string; description: string; org?: string }[]; gold: boolean; labels: { text: string; url?: string; icon?: string }[]; custom?: { color: string; label: string } }> = {};
+	const out: Record<string, { badges: { url: string; description: string; org?: string }[]; gold: boolean; labels: { text: string; url?: string; icon?: string }[]; custom?: { color: string; label: string; glow?: boolean } }> = {};
 	if (names.length) {
 		const rows = await sql`select ${userCols(viewerId)} from users u where lower(u.screen_name) = any(${sql.array(names, "TEXT")})`;
 		for (const r of rows) {
@@ -29,7 +30,7 @@ export async function extraBadges(viewerId: string, url: URL): Promise<Response>
 			const badges = badgeList(u).slice(labelTakesSlot(u) ? 0 : 1).map(({ url, description, org }) => ({ url, description, ...(org ? { org } : {}) }));
 			const gold = u.translator === "moderator";
 			const labels = hiddenLabels(u);
-			const custom = u.builder_badge ? { color: u.builder_badge.color, label: u.builder_badge.label } : undefined;
+			const custom = u.builder_badge ? { color: u.builder_badge.color, label: u.builder_badge.label, ...(u.builder_badge.extras?.glow ? { glow: true } : {}) } : undefined;
 			if (badges.length || gold || labels.length || custom) out[u.screen_name.toLowerCase()] = { badges, gold, labels, ...(custom ? { custom } : {}) };
 		}
 	}
@@ -63,7 +64,7 @@ export async function instanceCard(viewerId: string, url: URL): Promise<Response
 }
 
 export const BADGES_SCRIPT = String.raw`(function(){
-	var known={},waiting={},timer,queue=[];
+	var known={},waiting={},timer,queue=[],sheetName=null;
 	// the containers that show a name with its badge; the account is the "@name" in them
 	var SEL='[data-testid="User-Name"],[data-testid="UserName"],[data-testid="UserCell"],[data-testid="HoverCard"],[data-testid="SideNav_AccountSwitcher_Button"],[data-testid="primaryColumn"] h2';
 	function handle(box){
@@ -120,7 +121,7 @@ export const BADGES_SCRIPT = String.raw`(function(){
 		var line=profileLine(box),row=line&&line.parentElement;
 		if(row)[].forEach.call(row.querySelectorAll("[data-xitter-labels]"),function(l){if(l.getAttribute("data-xitter-labels")!==name)l.remove()});
 		if(!(known[name]&&known[name].gold))[].forEach.call(box.querySelectorAll("svg[data-xitter-gold]"),function(g){g.style.removeProperty("color");g.removeAttribute("data-xitter-gold")});
-		if(!(known[name]&&known[name].custom))[].forEach.call(box.querySelectorAll("svg[data-xitter-custom]"),function(g){g.style.removeProperty("color");g.querySelectorAll("path").forEach(function(p){p.style.removeProperty("fill")});g.removeAttribute("data-xitter-custom")});
+		if(!(known[name]&&known[name].custom))[].forEach.call(box.querySelectorAll("svg[data-xitter-custom]"),function(g){g.style.removeProperty("color");g.querySelectorAll("path").forEach(function(p){p.style.removeProperty("fill")});g.removeAttribute("data-xitter-custom");g.removeAttribute("data-xitter-glow")});
 	}
 	function drawLabels(box,name,labels){
 		var line=findLine(around(box))||profileLine(box);
@@ -263,6 +264,57 @@ export const BADGES_SCRIPT = String.raw`(function(){
 		}
 		return null;
 	}
+	// paint one seal the gift's colour. Every write is checked first: the
+	// theme script and the client both repaint seals on their own clocks,
+	// and a write that changes nothing still costs a mutation round — the
+	// checks are what let the repair pass below run on every mutation
+	// without looping. The theme script leaves seals carrying
+	// data-xitter-custom alone (its paintChecks skips them), so once a
+	// seal is stamped, this is the only painter it has.
+	function paintSeal(g,name){
+		var k=known[name];
+		if(!k||!k.custom)return;
+		var c=k.custom.color;
+		if(g.style.getPropertyValue("color")!==c||g.style.getPropertyPriority("color")!=="important")g.style.setProperty("color",c,"important");
+		g.querySelectorAll("path").forEach(function(p){
+			if(p.style.getPropertyValue("fill")!==c||p.style.getPropertyPriority("fill")!=="important")p.style.setProperty("fill",c,"important");
+		});
+		if(g.getAttribute("data-xitter-custom")!==name)g.setAttribute("data-xitter-custom",name);
+		if(k.custom.glow){if(!g.hasAttribute("data-xitter-glow"))g.setAttribute("data-xitter-glow","")}
+		else if(g.hasAttribute("data-xitter-glow"))g.removeAttribute("data-xitter-glow");
+	}
+	// re-check every stamped seal against its gift: the client resets a
+	// seal's inline styles when it re-renders the row around it, and this
+	// runs synchronously in the mutation callback — before the browser
+	// paints — so the reset is never what reaches the screen
+	function repairSeals(){
+		document.querySelectorAll("svg[data-xitter-custom]").forEach(function(g){
+			var name=g.getAttribute("data-xitter-custom");
+			if(name&&known[name]&&known[name].custom)paintSeal(g,name);
+		});
+	}
+	function profileName(){
+		var p=/^\/([^\/?#]{1,150})\/?$/.exec(location.pathname);
+		if(!p)return null;
+		try{return decodeURIComponent(p[1]).toLowerCase()}catch(e){return null}
+	}
+	// the verification sheet's seal sits in the modal layer, outside every
+	// container scan() walks, so nothing recoloured it and it stayed the
+	// client's blue. The sheet belongs to the account whose seal was
+	// tapped (sheetName, recorded on click); on a profile the address
+	// names the account instead.
+	function sheetSeals(){
+		var name=sheetName||profileName();
+		if(!name)return;
+		if(known[name]===undefined){if(!waiting[name]){waiting[name]=true;queue.push(name);load()}return}
+		var k=known[name];
+		if(!k||!k.custom)return;
+		document.querySelectorAll('svg[data-testid="icon-verified"]').forEach(function(g){
+			if(g.closest(SEL))return;
+			if(!g.closest('#layers,[role="dialog"]'))return;
+			paintSeal(g,name);
+		});
+	}
 	function draw(box,name){
 		var k=known[name];
 		// the translator globe X draws (its label is the client's "Translator account")
@@ -272,9 +324,7 @@ export const BADGES_SCRIPT = String.raw`(function(){
 		// gift's colour, over the client's blue or gold alike
 		if(k.custom)box.querySelectorAll('svg[data-testid="icon-verified"]').forEach(function(g){
 			if(!own(g,box))return;
-			g.style.setProperty("color",k.custom.color,"important");
-			g.querySelectorAll("path").forEach(function(p){p.style.setProperty("fill",k.custom.color,"important")});
-			g.setAttribute("data-xitter-custom",name);
+			paintSeal(g,name);
 		});
 		if(k.labels&&k.labels.length)drawLabels(box,name,k.labels);
 		if(!k.badges.length)return;
@@ -318,6 +368,7 @@ export const BADGES_SCRIPT = String.raw`(function(){
 			if(known[name]){draw(box,name);return}
 			if(known[name]===undefined&&!waiting[name]){waiting[name]=true;queue.push(name)}
 		});
+		sheetSeals();
 		if(queue.length)load();
 	}
 	function load(){
@@ -373,6 +424,13 @@ export const BADGES_SCRIPT = String.raw`(function(){
 			.catch(function(){if(card===mine){card.textContent="";card.appendChild(el("div","color:"+muted,"Couldn't load this instance."))}});
 	}
 	document.addEventListener("click",function(e){
+		// a tap on a seal opens that account's verification sheet: remember
+		// whose, so sheetSeals() can paint the sheet's own seal
+		var sv=e.target&&e.target.closest?e.target.closest('svg[data-testid="icon-verified"]'):null;
+		if(sv){
+			var bx=sv.closest(SEL),nm=bx?handle(bx):null;
+			if(nm){sheetName=nm;if(known[nm]===undefined&&!waiting[nm]){waiting[nm]=true;queue.push(nm);load()}}
+		}
 		if(card&&card.contains(e.target))return;
 		var id=globeOf(e.target);
 		if(!id){closeCard();return}
@@ -383,7 +441,29 @@ export const BADGES_SCRIPT = String.raw`(function(){
 	document.addEventListener("keydown",function(e){if(e.key==="Escape")closeCard()});
 	addEventListener("scroll",closeCard,true);
 	var style=document.createElement("style");
-	style.textContent='img[src*="/public/globe.svg?from="]{cursor:pointer}[data-xitter-labels] a{color:inherit;text-decoration:none}[data-xitter-labels] a:hover{text-decoration:underline}';
+	style.textContent='img[src*="/public/globe.svg?from="]{cursor:pointer}[data-xitter-labels] a{color:inherit;text-decoration:none}[data-xitter-labels] a:hover{text-decoration:underline}'+
+		// the glow extra: a soft pulse in the seal's own colour (its color
+		// property, which paintSeal sets). It animates filter only — never
+		// the fill the paint owns — so it can't fight the client or the
+		// theme script the way a second painter would.
+		'svg[data-xitter-glow]{animation:xitter-seal-glow 2.4s ease-in-out infinite}@keyframes xitter-seal-glow{0%,100%{filter:drop-shadow(0 0 1px currentColor)}50%{filter:drop-shadow(0 0 6px currentColor)}}@media (prefers-reduced-motion: reduce){svg[data-xitter-glow]{animation:none}}';
 	document.head.appendChild(style);
-	new MutationObserver(function(){if(!timer)timer=setTimeout(function(){timer=null;scan()},120)}).observe(document.documentElement,{childList:true,subtree:true,characterData:true});
+	// style mutations are observed too: a client re-render that only
+	// resets a seal's inline style (no node changes) used to go unnoticed
+	// until some unrelated change happened, which read as the colour
+	// flickering off and staying off. Repairs run in the callback itself
+	// (a microtask, before paint); full scans are queued for the next
+	// animation frame, which is also before paint.
+	var scanQueued=false;
+	function scheduleScan(){
+		if(scanQueued)return;
+		scanQueued=true;
+		var run=function(){scanQueued=false;scan()};
+		if(window.requestAnimationFrame)requestAnimationFrame(run);
+		else setTimeout(run,16);
+	}
+	new MutationObserver(function(records){
+		repairSeals();
+		for(var i=0;i<records.length;i++)if(records[i].type!=="attributes"){scheduleScan();break}
+	}).observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:["style"]});
 })();`;
