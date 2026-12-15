@@ -5,6 +5,11 @@ import { newId } from "./ids";
 import { expireSanctions } from "./moderation";
 import { superadminNameHere } from "./superadmins";
 
+// the extras a Verification Builder badge can carry (builder_badges.extras;
+// godmode.ts's cleanBuilderExtras is the writer): bio / radar / upload /
+// glow switch their perk on, coins is a one-time gift in cents
+export type BuilderExtras = { bio?: boolean; coins?: number; radar?: boolean; upload?: boolean; glow?: boolean };
+
 export type User = {
 	id: string;
 	screen_name: string;
@@ -27,7 +32,7 @@ export type User = {
 	badges?: { id: string; name: string }[];
 	// a gifted checkmark from the Verification Builder (godmode.ts): the
 	// seal's colour and the text its verification sheet carries
-	builder_badge?: { color: string; label: string; granted_at: string } | null;
+	builder_badge?: { color: string; label: string; granted_at: string; extras?: BuilderExtras } | null;
 	remote_badges?: { name: string; url: string }[];
 	// see schema.sql: active, restricted, limited or suspended
 	status?: "active" | "restricted" | "limited" | "suspended";
@@ -222,6 +227,7 @@ const viewerCols = () => sql`u.id, u.screen_name, u.name, u.bio, u.location, u.w
 	u.preferences->>'hide_ads' = 'true' as hide_ads,
 	u.preferences->'font' as font_pref,
 	u.preferences->>'allow_media_tagging' as allow_media_tagging,
+	(select json_build_object('color', bb.color, 'label', bb.label, 'granted_at', bb.created_at, 'extras', bb.extras) from builder_badges bb where bb.user_id = u.id) as builder_badge,
 	(select coalesce(json_agg(json_build_object('id', b.id::text, 'name', b.name) order by ub.position, b.name), '[]')
 		from user_badges ub join custom_badges b on b.id = ub.badge_id where ub.user_id = u.id) as badges`;
 

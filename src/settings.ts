@@ -193,6 +193,14 @@ const DEFAULTS = {
 	// empty is stock behaviour. (Maintenance is the operations switch
 	// above — godmode drives that one, it doesn't keep a second flag.)
 	user_perks: {} as Record<string, string[]>,
+	// the Verification Builder's power extras (superadmins.ts's
+	// BUILDER_POWER_KEYS): godmode.ts mirrors them here from
+	// builder_badges on every grant, edit and revoke, because the gates
+	// that read them (canUse) are synchronous and settings-shaped, like
+	// user_perks. builder_badges stays the source of truth; this is the
+	// derived index, kept apart from user_perks so a badge's powers are
+	// never confused with the root's own perk grants.
+	builder_powers: {} as Record<string, string[]>,
 	mood: { text: "", link: "", accent: "" },
 	// staff-permissions.ts: what moderators and support may do, where an admin
 	// changed it from the defaults (Admin > Staff permissions)

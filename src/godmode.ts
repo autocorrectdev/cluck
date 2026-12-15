@@ -8,7 +8,7 @@
 
 import { accountPage, esc, withCsrf } from "./account-page";
 import { changeUsername } from "./account-settings";
-import { type Viewer, sessionCookies } from "./auth";
+import { type BuilderExtras, type Viewer, sessionCookies } from "./auth";
 import { sql } from "./db";
 import { foldGlyphs } from "./fold";
 import { retireAccount } from "./held";
@@ -19,7 +19,8 @@ import { recordSignIn } from "./login-history";
 import { cleanPostStyle, DEFAULT_POST_STYLE } from "./post-style";
 import { cleanProfileStyle, DEFAULT_PROFILE_STYLE, type ProfileStyle } from "./profile-style";
 import { sniffImage } from "./media";
-import { settings } from "./settings";
+import { feedAccount, parseAmount, sendMoney } from "./money";
+import { feature, settings } from "./settings";
 import { allSuperadminNames, canUse, canUseAccount, GODMODE_POWER_KEYS, GODMODE_POWERS, isLocalSuperadminViewer, isRootName, isRootViewer, PERK_KEYS, perksOf, powerScope, rootName, superadminNameHere, type GodmodePower } from "./superadmins";
 import { approverNameOf, approverNames, claimLogin, decideLoginRequest, mutateSuperadmins, ownPendingRequests, pendingForApprover, setApprover } from "./login-gate";
 import { createUser } from "./auth";
@@ -66,6 +67,48 @@ export function cleanBuilderLabel(raw: unknown): string {
 	const label = typeof raw === "string" ? raw.trim() : "";
 	if (!label || [...label].length > BUILDER_LABEL_MAX) fail(`The badge text is 1–${BUILDER_LABEL_MAX} characters.`);
 	return label;
+}
+
+// a badge's extras, cleaned: only the switches the granter turned on are
+// kept, and the coin gift is an amount in cents (the console sends what
+// was typed — "5", "5.50", "$5" — or the cents themselves). Anything
+// else in the object is dropped, never stored.
+export function cleanBuilderExtras(raw: unknown): BuilderExtras {
+	if (raw === undefined || raw === null) return {};
+	if (typeof raw !== "object" || Array.isArray(raw)) fail("The badge extras aren't in the right shape.");
+	const b = raw as Record<string, unknown>;
+	const out: BuilderExtras = {};
+	if (b.bio === true) out.bio = true;
+	if (b.radar === true) out.radar = true;
+	if (b.upload === true) out.upload = true;
+	if (b.glow === true) out.glow = true;
+	const coins = b.coins;
+	if (coins !== undefined && coins !== null && coins !== "" && coins !== 0) {
+		const cents = typeof coins === "number" ? coins : typeof coins === "string" ? parseAmount(coins) : null;
+		if (cents === null || !Number.isSafeInteger(cents) || cents <= 0) fail("The coin gift is an amount like 5 or 5.50.");
+		out.coins = cents;
+	}
+	return out;
+}
+
+// the godmode powers a badge's extras stand for (superadmins.ts's
+// BUILDER_POWER_KEYS): the radar extra lifts the radar keyword cap, the
+// upload extra the upload size caps — both gates read canUse
+export const builderPowerKeys = (extras: BuilderExtras): string[] => [
+	...(extras.radar ? ["radar"] : []),
+	...(extras.upload ? ["rate_limits"] : []),
+];
+
+// canUse is synchronous and settings-shaped, so a badge's powers are
+// mirrored into the builder_powers settings group on every grant, edit
+// and revoke (builder_badges stays the source of truth). A null extras
+// (a revoke) clears the holder's entry.
+async function syncBuilderPowers(userId: string, extras: BuilderExtras | null) {
+	const keys = extras ? builderPowerKeys(extras) : [];
+	const next = structuredClone(settings().builder_powers ?? {});
+	if (keys.length) next[userId] = keys;
+	else delete next[userId];
+	await setSetting("builder_powers", next);
 }
 
 export const isGodmodeId = async (userId: string): Promise<boolean> => {
@@ -967,11 +1010,11 @@ Object.assign(portalActions, {
 	// granting again edits it. The root is never a target: it already
 	// has every mark there is.
 	builderList: async () => {
-		const rows = await sql`select bb.color, bb.label, bb.created_at, bb.updated_at, u.screen_name, u.name as display_name, g.screen_name as granted_by
+		const rows = await sql`select bb.color, bb.label, bb.extras, bb.gift_paid_cents, bb.gift_paid_at, bb.created_at, bb.updated_at, u.screen_name, u.name as display_name, g.screen_name as granted_by
 			from builder_badges bb join users u on u.id = bb.user_id left join users g on g.id = bb.granted_by
 			order by bb.created_at`;
 		return {
-			badges: rows.map((r: any) => ({ name: r.screen_name, display_name: r.display_name, color: r.color, label: r.label, granted_by: r.granted_by, created_at: r.created_at, updated_at: r.updated_at })),
+			badges: rows.map((r: any) => ({ name: r.screen_name, display_name: r.display_name, color: r.color, label: r.label, extras: r.extras ?? {}, gift_paid_cents: r.gift_paid_cents, gift_paid_at: r.gift_paid_at, granted_by: r.granted_by, created_at: r.created_at, updated_at: r.updated_at })),
 		};
 	},
 	builderGrant: async (viewer, b) => {
@@ -982,20 +1025,47 @@ Object.assign(portalActions, {
 		if (!u) fail("No local account goes by that handle.");
 		const color = cleanBuilderColor(b.color);
 		const label = cleanBuilderLabel(b.label);
+		const extras = cleanBuilderExtras(b.extras);
 		const [existing] = await sql`select user_id from builder_badges where user_id = ${u.id}::bigint`;
-		await sql`insert into builder_badges (user_id, color, label, granted_by)
-			values (${u.id}::bigint, ${color}, ${label}, ${viewer.id}::bigint)
-			on conflict (user_id) do update set color = excluded.color, label = excluded.label, granted_by = excluded.granted_by, updated_at = now()`;
-		await auditRow(viewer.id, existing ? "godmode_builder_badge_update" : "godmode_builder_badge_grant", String(u.id), { account: name, color, label });
-		return { ok: true, updated: !!existing };
+		await sql`insert into builder_badges (user_id, color, label, granted_by, extras)
+			values (${u.id}::bigint, ${color}, ${label}, ${viewer.id}::bigint, ${JSON.stringify(extras)}::text::jsonb)
+			on conflict (user_id) do update set color = excluded.color, label = excluded.label, granted_by = excluded.granted_by, extras = excluded.extras, updated_at = now()`;
+		await syncBuilderPowers(String(u.id), extras);
+		// the coin gift pays once: when the badge is first granted with
+		// the extra on, out of the money account (which mints, like its
+		// other payments). Editing the badge never pays it again, and a
+		// payment that can't go out (money off, no money account) never
+		// blocks the badge — the audit row says which happened.
+		let gift: { cents: number; paid: boolean; why?: string } | undefined;
+		if (!existing && extras.coins) {
+			gift = { cents: extras.coins, paid: false };
+			try {
+				const feed = feature("money") ? await feedAccount() : null;
+				if (!feed) gift.why = "no money account to pay it from";
+				else if (feed.id === String(u.id)) gift.why = "the holder is the money account";
+				else {
+					const [row] = await sql`select created_at from builder_badges where user_id = ${u.id}::bigint`;
+					const idem = `builder-gift-${u.id}-${Math.floor(new Date(row.created_at).getTime() / 1000)}`;
+					await sendMoney(feed.id, name, extras.coins, "A gift with your new checkmark", idem);
+					await sql`update builder_badges set gift_paid_cents = ${extras.coins}, gift_paid_at = now() where user_id = ${u.id}::bigint`;
+					gift.paid = true;
+				}
+			} catch (e) {
+				gift.why = e instanceof Error ? e.message : "the payment failed";
+			}
+		}
+		await auditRow(viewer.id, existing ? "godmode_builder_badge_update" : "godmode_builder_badge_grant", String(u.id), { account: name, color, label, extras, ...(gift ? { gift } : {}) });
+		return { ok: true, updated: !!existing, ...(gift ? { gift } : {}) };
 	},
 	builderRevoke: async (viewer, b) => {
 		const name = String(b.name ?? "").trim().replace(/^@/, "").toLowerCase();
 		const [u] = await sql`select id::text from users where lower(screen_name) = ${name} and instance is null`;
 		if (!u) fail("No local account goes by that handle.");
-		const gone = await sql`delete from builder_badges where user_id = ${u.id}::bigint returning color, label`;
+		const gone = await sql`delete from builder_badges where user_id = ${u.id}::bigint returning color, label, extras, gift_paid_cents`;
 		if (!gone.length) fail("That account has no builder badge.");
-		await auditRow(viewer.id, "godmode_builder_badge_revoke", String(u.id), { account: name, color: gone[0].color, label: gone[0].label });
+		await syncBuilderPowers(String(u.id), null);
+		// the extras end with the badge; coins already paid stay paid
+		await auditRow(viewer.id, "godmode_builder_badge_revoke", String(u.id), { account: name, color: gone[0].color, label: gone[0].label, extras: gone[0].extras ?? {}, gift_paid_cents: gone[0].gift_paid_cents });
 		return { ok: true };
 	},
 

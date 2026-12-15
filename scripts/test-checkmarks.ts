@@ -59,3 +59,11 @@ test("a builder badge takes precedence over an affiliate's sheet", () => {
 	expect(info.reason.description.text).toBe(builderBadge.label);
 	expect(verifiedSince(u)?.toISOString()).toBe("2026-03-04T00:00:00.000Z");
 });
+
+test("a builder badge's extras don't change its sheet or its verified state", () => {
+	const u = person({ builder_badge: { ...builderBadge, extras: { bio: true, radar: true, upload: true, glow: true, coins: 500 } } } as Partial<User>);
+	expect(isVerified(u)).toBe(true);
+	const info = userResult(u).verification_info as any;
+	expect(info.reason.description.text).toBe(builderBadge.label);
+	expect(verifiedSince(u)?.toISOString()).toBe("2026-03-04T00:00:00.000Z");
+});

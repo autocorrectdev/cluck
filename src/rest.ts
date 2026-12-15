@@ -130,9 +130,11 @@ async function profileRoute(path: string, viewer: Viewer, req: Request): Promise
 // field is checked before any is saved; the message is for the person.
 export async function updateProfileText(viewer: Viewer, f: Record<string, string>): Promise<string | null> {
 	// godmode accounts write profiles without the length limits; a league
-	// account gets godmode's room for its bio only (bioLimitFor)
+	// account gets godmode's room for its bio only (bioLimitFor), and so
+	// does a Verification Builder badge carrying the long-bio extra (the
+	// viewer row carries the badge — auth.ts's viewerCols)
 	const noLimits = isLocalSuperadminViewer(viewer);
-	const limits: Record<string, [string, number]> = { name: ["name", NAME_MAX], description: ["bio", bioLimitFor(viewer.role, noLimits)], location: ["location", noLimits ? 100_000 : 30], url: ["website", noLimits ? 100_000 : 100] };
+	const limits: Record<string, [string, number]> = { name: ["name", NAME_MAX], description: ["bio", bioLimitFor(viewer.role, noLimits || !!viewer.builder_badge?.extras?.bio)], location: ["location", noLimits ? 100_000 : 30], url: ["website", noLimits ? 100_000 : 100] };
 	const changes: Record<string, string> = {};
 	for (const [field, [column, max]] of Object.entries(limits)) {
 		if (!(field in f)) continue;

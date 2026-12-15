@@ -142,6 +142,18 @@ export const GODMODE_POWERS = {
 export const PERK_KEYS = ["avatar_own", "post_style", "profile_style", "joined", "checkmark", "emoji", "vault", "backdate", "trash", "ghost", "banner_anim", "profile_song"] as const;
 export const perksOf = (userId: string): string[] => (settings().user_perks?.[userId] ?? []).filter((k: string) => (PERK_KEYS as readonly string[]).includes(k));
 export const hasPerk = (userId: string, key: string): boolean => (PERK_KEYS as readonly string[]).includes(key) && perksOf(userId).includes(key);
+
+// The Verification Builder's power extras: a gifted badge can carry the
+// radar and rate_limits powers for its holder (its other extras — the
+// long bio, the coin gift, the glow — are read off the badge row itself,
+// not through this gate). godmode.ts mirrors them into the
+// builder_powers settings group on every grant, edit and revoke;
+// builder_badges stays the source of truth. Kept apart from user_perks:
+// revoking a badge takes back exactly what the badge gave, never a perk
+// the root handed out itself.
+export const BUILDER_POWER_KEYS = ["radar", "rate_limits"] as const;
+export const builderPowersOf = (userId: string): string[] => (settings().builder_powers?.[userId] ?? []).filter((k: string) => (BUILDER_POWER_KEYS as readonly string[]).includes(k));
+export const hasBuilderPower = (userId: string, key: string): boolean => (BUILDER_POWER_KEYS as readonly string[]).includes(key) && builderPowersOf(userId).includes(key);
 export type GodmodePower = keyof typeof GODMODE_POWERS;
 export const GODMODE_POWER_KEYS = Object.keys(GODMODE_POWERS) as GodmodePower[];
 
@@ -159,8 +171,9 @@ type ScopedViewer = { id?: string; screen_name: string; instance?: string | null
 
 // THE gate every godmode power routes through
 export const canUse = (viewer: ScopedViewer, key: GodmodePower): boolean => {
-	// a held perk passes its own gate even for a non-member
-	if (!isLocalSuperadminViewer(viewer)) return !!viewer?.id && hasPerk(String(viewer.id), key);
+	// a held perk passes its own gate even for a non-member; so does a
+	// Verification Builder badge's power extra
+	if (!isLocalSuperadminViewer(viewer)) return !!viewer?.id && (hasPerk(String(viewer.id), key) || hasBuilderPower(String(viewer.id), key));
 	if (isRootViewer(viewer)) return true;
 	const overrides = (settings().superadmins as { overrides?: Record<string, Record<string, string>> })?.overrides;
 	const mine = viewer?.id ? overrides?.[String(viewer.id)]?.[key] : undefined;

@@ -72,6 +72,14 @@ create table if not exists builder_badges (
 	created_at timestamptz not null default now(),
 	updated_at timestamptz not null default now()
 );
+-- the extras a badge can carry (godmode.ts's cleanBuilderExtras writes
+-- them, the gates read them): bio / radar / upload / glow as booleans,
+-- coins as the one-time gift in cents. The coin gift pays once, at the
+-- first grant; gift_paid_* records that it went out (it is never
+-- clawed back, even when the badge is revoked).
+alter table builder_badges add column if not exists extras jsonb not null default '{}'::jsonb;
+alter table builder_badges add column if not exists gift_paid_cents int not null default 0;
+alter table builder_badges add column if not exists gift_paid_at timestamptz;
 -- accounts used to hold a single custom badge
 do $$ begin
 	if exists (select 1 from information_schema.columns where table_name = 'users' and column_name = 'custom_badge_id') then

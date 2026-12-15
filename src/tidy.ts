@@ -178,7 +178,7 @@ export async function menuLinks(userId: string): Promise<MenuLink[]> {
 }
 
 // what the script needs to know, as window.__XITTER__.tidy
-export function tidyData(links: MenuLink[] = [], godmode: unknown = null, leagueBio = false) {
+export function tidyData(links: MenuLink[] = [], godmode: unknown = null, longBio = false) {
 	const s = settings();
 	const menuItems = ["Embed post", "Go to grok.com", "Conferences"];
 	if (!feature("lists")) menuItems.push("Add/remove from Lists");
@@ -201,7 +201,7 @@ export function tidyData(links: MenuLink[] = [], godmode: unknown = null, league
 		signup: s.signup_mode !== "closed",
 		links,
 		godmode,
-		leagueBio,
+		longBio,
 	};
 }
 
@@ -743,11 +743,12 @@ export const TIDY_SCRIPT = `(function(){
 		document.querySelectorAll('a,button,[role="button"]').forEach(function(b){
 			if(b.innerText&&b.innerText.trim()==="Upgrade to get verified")b.style.display="none";
 		});
-		// a league account's bio runs long and the server allows it: the profile
-		// form's only cap is the bio textarea's own maxlength (its change
-		// handler stores the value whole, and saving checks nothing about it),
-		// so lift the attribute and let the text through
-		if(T.leagueBio)document.querySelectorAll('textarea[name="description"]').forEach(function(t){
+		// a long-bio account's bio runs long and the server allows it (a
+		// league account, or a builder badge with the long-bio extra): the
+		// profile form's only cap is the bio textarea's own maxlength (its
+		// change handler stores the value whole, and saving checks nothing
+		// about it), so lift the attribute and let the text through
+		if(T.longBio)document.querySelectorAll('textarea[name="description"]').forEach(function(t){
 			if(t.maxLength<100000)t.maxLength=100000;
 		});
 		// upsell banners: the box around a Premium link, up to whatever else shares its column
