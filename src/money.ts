@@ -157,10 +157,10 @@ export async function sendMoney(senderId: string, handle: string, amountCents: n
 		const [made] = await tx`select id from money_transfers where sender_id = ${senderId}::bigint and idem = ${idem}`;
 		if (made) return { id: String(made.id), to: to.screen_name, repeated: true };
 		const mine = wallets.find((w: any) => w.user_id === senderId);
-		// the instance's own money account (@money, the payments feed account)
-		// pays out of thin air: its balance is infinite, so it is never checked
-		// and never debited; the transfer record is still written as usual
-		const unlimited = await isMoneyAccount(senderId);
+		// an endless purse (@money, or an account an admin flagged
+		// unlimited) pays out of thin air: never checked and never
+		// debited; the transfer record is still written as usual
+		const unlimited = await hasUnlimitedMoney(senderId, tx);
 		if (!unlimited && Number(mine.balance_cents) < amountCents) throw new MoneyError("You don't have enough money for that.");
 		const id = newId();
 		if (!unlimited) await tx`update money_wallets set balance_cents = balance_cents - ${amountCents} where user_id = ${senderId}::bigint`;
@@ -195,13 +195,64 @@ export async function isMoneyAccount(userId: string): Promise<boolean> {
 	const feed = await feedAccount();
 	return !!feed && feed.id === userId;
 }
-export const unlimitedBalance = isMoneyAccount;
+
+// An endless purse, per account: the money account above, plus any
+// account an admin has flagged users.unlimited_money from the admin
+// console (@DFPP, the family league's operating account, ships
+// flagged — schema.sql). A flagged account is never balance-checked
+// and never debited, in every money path, exactly the money account's
+// rule; this helper is the one place that decides it.
+export async function hasUnlimitedMoney(userId: string, db: typeof sql = sql): Promise<boolean> {
+	const [u] = await db`select unlimited_money from users where id = ${userId}::bigint`;
+	if (u?.unlimited_money) return true;
+	return isMoneyAccount(userId);
+}
+export const unlimitedBalance = hasUnlimitedMoney;
+
+// The league escrow account: a system account that holds every live
+// bet stake and league seed while its market is unsettled (league.ts
+// moves the money through it). It is not a login account — its
+// password hash is the impossible "!" the federation code gives
+// accounts that can't sign in, and it is suspended, so it can't be
+// found, followed or paid like a person — it exists so the money
+// ledger itself is the pools' trail: stakes move bettor → escrow at
+// placement, escrow → winners at settlement, escrow → bettor on a
+// void, and its balance is always exactly the open stakes plus the
+// active seeds. Made on first use; a real account that already owns
+// the name is never hijacked (the "!" hash is the marker).
+export async function escrowAccount(db: typeof sql = sql): Promise<string> {
+	const [found] = await db`select id::text, password_hash from users where lower(screen_name) = 'escrow' and instance is null`;
+	if (found) {
+		if (found.password_hash !== "!") throw new MoneyError("The @escrow name belongs to a real account, so league money can't run through it.");
+		return found.id as string;
+	}
+	const id = newId();
+	await db`insert into users (id, screen_name, name, password_hash, status) values (${id}::bigint, 'escrow', 'Betting escrow', '!', 'suspended')
+		on conflict do nothing`;
+	const [row] = await db`select id::text from users where lower(screen_name) = 'escrow' and instance is null`;
+	if (!row) throw new MoneyError("The escrow account couldn't be made.");
+	// its wallet starts at zero, not at the sign-up grant ensureWallet
+	// hands out: the escrow balance must always equal the live holds
+	await db`insert into money_wallets (user_id, balance_cents) values (${row.id}::bigint, 0) on conflict (user_id) do nothing`;
+	return row.id as string;
+}
+
+// The escrow account's id when it exists, without making it — for
+// read paths that leave it out, like the richest-holders rankings
+// (its balance is everyone's stakes in transit, not wealth).
+export async function escrowAccountId(): Promise<string | null> {
+	const [row] = await sql`select id::text from users where lower(screen_name) = 'escrow' and instance is null and password_hash = '!'`;
+	return (row?.id as string) ?? null;
+}
 
 // debit a wallet inside a transaction, making it first; the one check every
 // escrow-style flow (handle requests, auctions, giveaways, hashflags) shares
 export async function debitWallet(tx: typeof sql, userId: string, cents: number, what = "that") {
 	if (cents <= 0) return;
 	await ensureWallet(userId, tx);
+	// an endless purse is never checked and never debited: the flow
+	// it funds (a bet, a gift, a league seed) mints the coins instead
+	if (await hasUnlimitedMoney(userId, tx)) return;
 	const [w] = await tx`select balance_cents from money_wallets where user_id = ${userId}::bigint for update`;
 	if (!w || Number(w.balance_cents) < cents) throw new MoneyError(`You don't have ${formatCents(cents)} in Equicoins for ${what}.`);
 	await tx`update money_wallets set balance_cents = balance_cents - ${cents} where user_id = ${userId}::bigint`;

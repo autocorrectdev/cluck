@@ -37,12 +37,12 @@ import type { Viewer } from "./auth";
 import { sql } from "./db";
 import { newId } from "./ids";
 import {
-	awardImagePath, bettingOpenFor, bracketPlan, BUILTIN_VOTE_DEFS, canGiveAward, canViewLeague, commissionerRole, computeStandings, customBetAuto, defaultLeagueName, doublesPartners, eventChartSvg,
-	gameWinner, headToHead, impliedPercents, isHexColor, isLeagueCommissioner, marketKeyOf, matchWinnerSide, nemesisOf, nextSlot, outcomeKey, playerColor, playerStats, poolOdds, poolPayouts, PROPS, propDef, refundOutcomes,
-	replayLadder, resolveAccess, seedOdds, seedPercents, slugVoteKey, sportInfo, splitEvenly, startScore, teamKey, teamMembers, validateGames, woodenSpoon, type SportInfo,
+	awardImagePath, bettingOpenFor, blendedEntryPct, bracketPlan, BUILTIN_VOTE_DEFS, canGiveAward, canViewLeague, cashOutPrice, cleanLine, commissionerRole, computeStandings, customBetAuto, defaultLeagueName, doublesPartners, eventChartSvg,
+	gameWinner, headToHead, impliedPercents, isHexColor, isLeagueCommissioner, lineOdds, marketKeyOf, matchWinnerSide, nemesisOf, nextSlot, outcomeKey, playerColor, playerStats, poolOdds, poolPayouts, PROPS, propDef, refundOutcomes,
+	replayLadder, resolveAccess, seedPercents, slugVoteKey, sportInfo, splitEvenly, startScore, teamKey, teamMembers, validateGames, woodenSpoon, type SportInfo,
 	type Access, type GameScore, type ResultRow, type Side,
 } from "./league-math";
-import { accountFor, balanceOf, creditWallet, debitWallet, MoneyError } from "./money";
+import { accountFor, balanceOf, creditWallet, debitWallet, escrowAccount, feedAccount, MoneyError } from "./money";
 import { settings } from "./settings";
 import { isRootViewer } from "./superadmins";
 
@@ -228,6 +228,7 @@ export async function shapeMatch(m: any, users: Map<string, UserInfo>, roster: M
 		winner: m.winner_side ? (m.winner_side === "a" ? a.key : b.key) : null,
 		tournamentId: m.tournament_id ? String(m.tournament_id) : null,
 		round: m.t_round, slot: m.t_slot, seedA: m.seed_a, seedB: m.seed_b,
+		line: m.line_a != null && m.line_b != null ? { a: Number(m.line_a), b: Number(m.line_b) } : null,
 		postId: m.post_id ? String(m.post_id) : null,
 		createdBy: m.created_by ? String(m.created_by) : null,
 		createdAt: m.created_at, finishedAt: m.finished_at,
@@ -245,7 +246,10 @@ const rosterMap = (rows: any[]) => new Map(rows.map((r) => [r.id, r]));
 // Aggregate only — totals, odds and the implied probability per side
 // (Kalshi-style: a side's share of the pool as a whole percentage, the
 // sides summing to exactly 100). No bettor identities ever ride along.
-export function poolSummary(bets: any[], sides: string[]) {
+// houseCents is league seed money in the pot (league_market_seeds): it
+// has no side, so it lifts the displayed total — and with it the odds
+// every side pays — without moving any side's stake or percentage.
+export function poolSummary(bets: any[], sides: string[], houseCents = 0) {
 	const totals = new Map<string, number>(sides.map((s) => [s, 0]));
 	let total = 0;
 	for (const b of bets) {
@@ -253,8 +257,9 @@ export function poolSummary(bets: any[], sides: string[]) {
 		totals.set(b.side, (totals.get(b.side) ?? 0) + Number(b.amount_cents));
 		total += Number(b.amount_cents);
 	}
+	const grand = total + houseCents;
 	const pcts = impliedPercents(sides.map((s) => totals.get(s) ?? 0));
-	return { total, seeded: false, per: [...totals.entries()].map(([side, cents], i) => ({ side, cents, odds: poolOdds(total, cents), pct: pcts ? pcts[i]! : null })) };
+	return { total: grand, houseCents, seeded: false, per: [...totals.entries()].map(([side, cents], i) => ({ side, cents, odds: poolOdds(grand, cents), pct: pcts ? pcts[i]! : null })) };
 }
 
 // The contract the betting and sports pages render against: every
@@ -283,11 +288,80 @@ export function ensurePools<P extends { winner: any; props: any[]; customs: any[
 
 type Tx = typeof sql;
 
-async function applyOutcomes(tx: Tx, bets: any[], outcomes: Map<string, { payout: number; status: string }>) {
+// Stakes and seeds move through the instance's escrow account
+// (money.ts escrowAccount): in at placement/seeding, out at
+// settlement/void. The transfer rows are the payment-history trail —
+// the hold a bettor sees in their Equicoins history is the transfer
+// into escrow, and it resolves when the payout/refund row lands, so
+// the escrow balance is always exactly the open stakes plus the
+// active seeds. Wallet rows are touched before the escrow row in both
+// directions, so two flows can never lock them in opposite orders.
+async function escrowIn(tx: Tx, fromId: string, cents: number, note: string, idem: string) {
+	if (cents <= 0) return;
+	const esc = await escrowAccount(tx);
+	await debitWallet(tx, fromId, cents, "this");
+	await creditWallet(tx, esc, cents);
+	await tx`insert into money_transfers (id, sender_id, recipient_id, amount_cents, note, idem, federation_status)
+		values (${newId()}::bigint, ${fromId}::bigint, ${esc}::bigint, ${cents}, ${note.slice(0, 140)}, ${idem}, 'complete') on conflict do nothing`;
+}
+async function escrowOut(tx: Tx, toId: string, cents: number, note: string, idem: string) {
+	if (cents <= 0) return;
+	const esc = await escrowAccount(tx);
+	await creditWallet(tx, toId, cents);
+	await tx`update money_wallets set balance_cents = balance_cents - ${cents} where user_id = ${esc}::bigint`;
+	await tx`insert into money_transfers (id, sender_id, recipient_id, amount_cents, note, idem, federation_status)
+		values (${newId()}::bigint, ${esc}::bigint, ${toId}::bigint, ${cents}, ${note.slice(0, 140)}, ${idem}, 'complete') on conflict do nothing`;
+}
+
+// ------------------------------------------------------- league seeds
+// A commissioner's pot seeding (league_market_seeds): house money with
+// no side, recorded per market. Active seeds ride their market's pool
+// total; settlement either pays them out with the pool or returns
+// them, and a void always returns them.
+
+const seedSum = (rows: any[]) => rows.reduce((s, r) => s + Number(r.amount_cents), 0);
+
+async function activeSeedsTx(tx: Tx, where: { matchId?: string; eventId?: string; marketKey?: string }): Promise<any[]> {
+	return (await tx`select * from league_market_seeds where status = 'active'
+		${where.matchId ? tx`and match_id = ${where.matchId}::bigint` : tx``}
+		${where.eventId ? tx`and event_id = ${where.eventId}::bigint` : tx``}
+		${where.marketKey ? tx`and market_key = ${where.marketKey}` : tx``} for update`) as any[];
+}
+
+// Settlement: the winning side had backers → the seed paid out inside
+// their payouts (mark it paid; the money leaves with theirs). No
+// backers, a void, an annulled settlement → the seed goes back to the
+// account that put it in, in full.
+async function resolveSeedsTx(tx: Tx, seeds: any[], paidOut: boolean, label: string) {
+	for (const s of seeds) {
+		if (paidOut) {
+			await tx`update league_market_seeds set status = 'paid', resolved_at = now() where id = ${s.id}::bigint`;
+		} else {
+			await escrowOut(tx, String(s.seeded_by), Number(s.amount_cents), `League seed returned — ${label}`, `seedback:${s.id}`);
+			await tx`update league_market_seeds set status = 'returned', resolved_at = now() where id = ${s.id}::bigint`;
+		}
+	}
+}
+const returnSeedsTx = (tx: Tx, seeds: any[], label: string) => resolveSeedsTx(tx, seeds, false, label);
+
+// Active seed totals per market key, for the read paths (pools).
+async function seedTotalsForMatch(matchId: string): Promise<Map<string, number>> {
+	const rows = (await sql`select market_key, sum(amount_cents)::bigint as total from league_market_seeds
+		where match_id = ${matchId}::bigint and status = 'active' group by market_key`) as any[];
+	return new Map(rows.map((r) => [r.market_key as string, Number(r.total)]));
+}
+async function seedTotalForEvent(eventId: string, db: Tx = sql): Promise<number> {
+	const [r] = await db`select coalesce(sum(amount_cents), 0)::bigint as total from league_market_seeds
+		where event_id = ${eventId}::bigint and status = 'active'`;
+	return Number(r?.total ?? 0);
+}
+
+async function applyOutcomes(tx: Tx, bets: any[], outcomes: Map<string, { payout: number; status: string }>, note = "Bet payout") {
 	for (const b of bets) {
 		const o = outcomes.get(String(b.id));
 		if (!o) continue;
-		if (o.payout > 0) await creditWallet(tx, String(b.bettor_id), o.payout);
+		if (o.payout > 0)
+			await escrowOut(tx, String(b.bettor_id), o.payout, o.status === "refunded" ? "Bet refund" : note, `${o.status === "refunded" ? "refund" : "payout"}:${b.id}`);
 		await tx`update league_bets set status = ${o.status}, payout_cents = ${o.payout} where id = ${b.id}::bigint`;
 	}
 }
@@ -305,13 +379,24 @@ export async function settlePoolsTx(tx: Tx, m: any, games: GameScore[]) {
 		byPool.set(key, [...(byPool.get(key) ?? []), b]);
 	}
 	const poolBets = (rows: any[]) => rows.map((b) => ({ id: String(b.id), side: String(b.side), amount: Number(b.amount_cents) }));
+	// each pool settles with its league seed in the pot: the winners
+	// split stakes + seed (poolPayouts' bonus); a pool nobody won —
+	// or one the scores can't decide — refunds its stakes and the
+	// seed goes back to the account that seeded it
+	const settleOne = async (key: string, rows: any[], win: string | null, note: string, seedLabel: string) => {
+		const seeds = await activeSeedsTx(tx, { matchId: String(m.id), marketKey: key });
+		const outcomes = win ? poolPayouts(poolBets(rows), win, seedSum(seeds)) : refundOutcomes(poolBets(rows));
+		await applyOutcomes(tx, rows, outcomes, note);
+		await resolveSeedsTx(tx, seeds, [...outcomes.values()].some((o) => o.status === "won"), seedLabel);
+	};
 	for (const [key, rows] of byPool) {
 		if (key === "winner") {
-			await applyOutcomes(tx, rows, poolPayouts(poolBets(rows), winnerKey));
+			await settleOne(key, rows, winnerKey, "Payout — match winner", "match winner");
 		} else if (key.startsWith("prop:")) {
 			const def = propDef(key.slice(5));
 			const win = def?.settle({ games, bestOf: Number(m.best_of), winnerSide: m.winner_side as Side }) ?? null;
-			await applyOutcomes(tx, rows, win ? poolPayouts(poolBets(rows), win) : refundOutcomes(poolBets(rows)));
+			const label = def?.label(Number(m.best_of)) ?? "prop";
+			await settleOne(key, rows, win, `Payout — ${label}`, label);
 		}
 	}
 	const customs = (await tx`select * from league_custom_bets where match_id = ${m.id}::bigint and status = 'open'`) as any[];
@@ -320,36 +405,53 @@ export async function settlePoolsTx(tx: Tx, m: any, games: GameScore[]) {
 		if (!auto) continue;
 		const win = auto.settle({ games, bestOf: Number(m.best_of), winnerSide: m.winner_side as Side }, c.auto_params ?? {});
 		const rows = byPool.get(`custom:${c.id}`) ?? [];
-		if (win) {
-			await applyOutcomes(tx, rows, poolPayouts(poolBets(rows), win));
-			await tx`update league_custom_bets set status = 'settled', winner_option = ${win}, settled_at = now() where id = ${c.id}::bigint`;
-		} else {
-			await applyOutcomes(tx, rows, refundOutcomes(poolBets(rows)));
-			await tx`update league_custom_bets set status = 'void', settled_at = now() where id = ${c.id}::bigint`;
-		}
+		await settleOne(`custom:${c.id}`, rows, win, `Payout — ${c.question}`, c.question);
+		await tx`update league_custom_bets set status = ${win ? "settled" : "void"}, winner_option = ${win}, settled_at = now() where id = ${c.id}::bigint`;
 	}
 	await tx`update league_matches set settled = true where id = ${m.id}::bigint`;
 }
 
-// Every open bet on a match back to its bettor (cancel / void paths).
+// Every open bet on a match back to its bettor (cancel / void paths),
+// and every seed on the match back to the account that seeded it.
 export async function refundMatchBetsTx(tx: Tx, matchId: string) {
 	const bets = (await tx`select * from league_bets where match_id = ${matchId}::bigint and status = 'open' for update`) as any[];
 	await applyOutcomes(tx, bets, refundOutcomes(bets.map((b) => ({ id: String(b.id), side: String(b.side), amount: Number(b.amount_cents) }))));
+	await returnSeedsTx(tx, await activeSeedsTx(tx, { matchId }), "match");
 }
 
 // Reverse a settlement for a result correction: winners give their payout
 // back (the wallet floor is zero, so the clawback takes what's there —
 // play money, documented), every bettor's stake is returned, and all bets
 // on the match end refunded. Bets never re-settle after a correction.
+// The money runs through escrow like every other league flow: payouts
+// are clawed back into it, stakes and seeds are paid out of it, and if
+// a winner already spent their payout the shortfall is minted into
+// escrow (the same documented play-money fudge as the floor-zero
+// clawback) so the escrow balance still equals the open stakes plus
+// the active seeds afterwards.
 export async function unwindSettlementTx(tx: Tx, matchId: string) {
 	const bets = (await tx`select * from league_bets where match_id = ${matchId}::bigint and status in ('won', 'lost') for update`) as any[];
+	const esc = await escrowAccount(tx);
 	for (const b of bets) {
 		const payout = Number(b.payout_cents);
-		if (b.status === "won" && payout > 0)
-			await tx`update money_wallets set balance_cents = greatest(0, balance_cents - ${payout}) where user_id = ${b.bettor_id}::bigint`;
-		await creditWallet(tx, String(b.bettor_id), Number(b.amount_cents));
+		if (b.status === "won" && payout > 0) {
+			const [w] = await tx`select balance_cents from money_wallets where user_id = ${b.bettor_id}::bigint for update`;
+			const back = Math.min(payout, Number(w?.balance_cents ?? 0));
+			if (back > 0) {
+				await tx`update money_wallets set balance_cents = balance_cents - ${back} where user_id = ${b.bettor_id}::bigint`;
+				await creditWallet(tx, esc, back);
+			}
+		}
+	}
+	const seeds = (await tx`select * from league_market_seeds where match_id = ${matchId}::bigint and status in ('active', 'paid') for update`) as any[];
+	const owed = bets.reduce((s, b) => s + Number(b.amount_cents), 0) + seedSum(seeds);
+	const [ew] = await tx`select balance_cents from money_wallets where user_id = ${esc}::bigint`;
+	if (Number(ew?.balance_cents ?? 0) < owed) await creditWallet(tx, esc, owed - Number(ew?.balance_cents ?? 0));
+	for (const b of bets) {
+		await escrowOut(tx, String(b.bettor_id), Number(b.amount_cents), "Bet refund", `refund:${b.id}`);
 		await tx`update league_bets set status = 'refunded', payout_cents = 0 where id = ${b.id}::bigint`;
 	}
+	await resolveSeedsTx(tx, seeds, false, "match");
 	await tx`update league_custom_bets set status = 'void', settled_at = now() where match_id = ${matchId}::bigint and status = 'settled'`;
 }
 
@@ -387,6 +489,10 @@ export type MatchSpec = {
 	slot?: number | null;
 	seedA?: number | null;
 	seedB?: number | null;
+	// a commissioner-set opening line for the winner market (whole
+	// percentages summing to 100); null = the ladder-derived line
+	lineA?: number | null;
+	lineB?: number | null;
 };
 
 export async function createMatchTx(tx: Tx, creator: Viewer, spec: MatchSpec): Promise<any> {
@@ -402,14 +508,14 @@ export async function createMatchTx(tx: Tx, creator: Viewer, spec: MatchSpec): P
 	const [lgRow] = await tx`select auto_props from leagues where id = ${spec.leagueId}::bigint`;
 	const propsEnabled = lgRow?.auto_props !== false;
 	const [m] = await tx`insert into league_matches (id, league_id, kind, player_a, player_b, team_a, team_b, handicap_a, handicap_b,
-			scheduled_at, best_of, points_to_win, live_a, live_b, tournament_id, t_round, t_slot, seed_a, seed_b, created_by, props_enabled)
+			scheduled_at, best_of, points_to_win, live_a, live_b, tournament_id, t_round, t_slot, seed_a, seed_b, created_by, props_enabled, line_a, line_b)
 		values (${id}::bigint, ${spec.leagueId}::bigint, ${spec.kind},
 			${spec.kind === "singles" ? spec.aIds[0]! : null}::bigint, ${spec.kind === "singles" ? spec.bIds[0]! : null}::bigint,
 			${spec.kind === "doubles" ? JSON.stringify(spec.aIds) : null}::text::jsonb, ${spec.kind === "doubles" ? JSON.stringify(spec.bIds) : null}::text::jsonb,
 			${spec.handicapA ?? defaultHandicap(spec.aIds, roster)}, ${spec.handicapB ?? defaultHandicap(spec.bIds, roster)},
 			${spec.scheduledAt ? new Date(spec.scheduledAt) : null}, ${bestOf}, ${pointsToWin}, ${start[0]}, ${start[1]},
 			${spec.tournamentId ?? null}::bigint, ${spec.round ?? null}, ${spec.slot ?? null}, ${spec.seedA ?? null}, ${spec.seedB ?? null},
-			${creator.id}::bigint, ${propsEnabled})
+			${creator.id}::bigint, ${propsEnabled}, ${spec.lineA ?? null}, ${spec.lineB ?? null})
 		returning *`;
 	const shaped = await shapeMatch(m, users, roster);
 	const [lg] = await tx`select sport from leagues where id = ${spec.leagueId}::bigint`;
@@ -566,21 +672,33 @@ export async function giveAwardTx(tx: Tx, actor: Viewer, input: { leagueId?: str
 
 // --------------------------------------------------------- read data
 
+// The winner market's opening line before any money is in: a
+// commissioner's override when the match carries one, else the
+// ladder-derived strength split. Percentages for sides a and b.
+function openingLine(m: any, ladderPos: Map<string, number>, fieldSize: number): { a: number; b: number } {
+	if (m.line_a != null && m.line_b != null) return { a: Number(m.line_a), b: Number(m.line_b) };
+	const pct = seedPercents(ladderPos.get(sideKeyOf(m, "a")) ?? fieldSize - 1, ladderPos.get(sideKeyOf(m, "b")) ?? fieldSize - 1, Math.max(2, fieldSize));
+	return { a: pct[0]!, b: pct[1]! };
+}
+
 async function poolsForMatch(m: any, ladderPos: Map<string, number>, fieldSize: number) {
 	const bets = (await sql`select * from league_bets where match_id = ${m.id}::bigint`) as any[];
 	const closures = new Set(((await sql`select market_key from league_market_closures where match_id = ${m.id}::bigint`) as any[]).map((r) => r.market_key as string));
 	const removals = new Set(((await sql`select market_key from league_market_removals where match_id = ${m.id}::bigint`) as any[]).map((r) => r.market_key as string));
+	const seeds = await seedTotalsForMatch(String(m.id));
 	const openFor = (key: string) => bettingOpenFor({ status: m.status, matchClosed: !!m.betting_closed, closures }, key);
 	const aKey = sideKeyOf(m, "a"), bKey = sideKeyOf(m, "b");
 	const winnerBets = bets.filter((b) => !b.prop_key && !b.custom_bet_id);
-	const winner = { ...poolSummary(winnerBets, [aKey, bKey]), open: openFor("winner") };
-	// before any money is in, displayed odds are seeded from the ladder,
-	// and the implied line is the seeds' strength split (the opening line)
-	if (winner.total === 0 && m.status === "scheduled") {
-		const posA = ladderPos.get(aKey) ?? fieldSize - 1, posB = ladderPos.get(bKey) ?? fieldSize - 1;
-		const seed = seedOdds(posA, posB, Math.max(2, fieldSize));
-		const pct = seedPercents(posA, posB, Math.max(2, fieldSize));
-		winner.per = [{ side: aKey, cents: 0, odds: seed.a, pct: pct[0]! }, { side: bKey, cents: 0, odds: seed.b, pct: pct[1]! }];
+	const winner = { ...poolSummary(winnerBets, [aKey, bKey], seeds.get("winner") ?? 0), open: openFor("winner") };
+	// before any bettor money is in, the displayed line is the opening
+	// line — a commissioner's override when the match carries one,
+	// else the ladder-derived split — with odds derived from the same
+	// split. League seed money in the pot doesn't move the line (it
+	// has no side); it only lifts the pool total above.
+	const stakeTotal = winnerBets.reduce((s, b) => s + (b.status === "open" || b.status === "won" || b.status === "lost" ? Number(b.amount_cents) : 0), 0);
+	if (stakeTotal === 0 && m.status === "scheduled") {
+		const line = openingLine(m, ladderPos, fieldSize);
+		winner.per = [{ side: aKey, cents: 0, odds: lineOdds(line.a), pct: line.a }, { side: bKey, cents: 0, odds: lineOdds(line.b), pct: line.b }];
 		winner.seeded = true;
 	}
 	// the auto props exist only where the match was created with them
@@ -589,7 +707,7 @@ async function poolsForMatch(m: any, ladderPos: Map<string, number>, fieldSize: 
 	const props = m.props_enabled === false ? [] : PROPS.filter((def) => !removals.has(`prop:${def.key}`)).map((def) => ({
 		key: def.key, label: def.label(Number(m.best_of)), options: def.options,
 		line: def.line ? def.line(Number(m.best_of)) : null,
-		pool: poolSummary(bets.filter((b) => b.prop_key === def.key), def.options),
+		pool: poolSummary(bets.filter((b) => b.prop_key === def.key), def.options, seeds.get(`prop:${def.key}`) ?? 0),
 		open: openFor(`prop:${def.key}`),
 	}));
 	const customs = (await sql`select c.*, u.screen_name as creator from league_custom_bets c join users u on u.id = c.creator_id
@@ -601,9 +719,52 @@ async function poolsForMatch(m: any, ladderPos: Map<string, number>, fieldSize: 
 			id: String(c.id), question: c.question, labelA: c.label_a, labelB: c.label_b, creator: c.creator,
 			status: c.status, winnerOption: c.winner_option, autoKey: c.auto_key,
 			open: c.status === "open" && openFor(`custom:${c.id}`),
-			pool: poolSummary(bets.filter((b) => String(b.custom_bet_id) === String(c.id)), ["a", "b"]),
+			pool: poolSummary(bets.filter((b) => String(b.custom_bet_id) === String(c.id)), ["a", "b"], seeds.get(`custom:${c.id}`) ?? 0),
 		})),
 	});
+}
+
+// ----------------------------------------------------- your position
+// A bettor's open position on one market: their open bets on one side
+// (a position is per side — all of them cash out together), what they
+// paid in, the blended entry percentage across those bets, and what
+// the league would buy the whole position back for right now.
+export type Position = { side: string; staked: number; entryPct: number; currentPct: number | null; cashOut: number; pnl: number };
+export function positionFor(bets: any[], pool: ReturnType<typeof poolSummary>, fallbackPct: number): Position[] {
+	const bySide = new Map<string, any[]>();
+	for (const b of bets) if (b.status === "open") bySide.set(String(b.side), [...(bySide.get(String(b.side)) ?? []), b]);
+	const out: Position[] = [];
+	for (const [side, rows] of bySide) {
+		const staked = rows.reduce((s, b) => s + Number(b.amount_cents), 0);
+		const per = pool.per.find((p) => p.side === side);
+		const currentPct = per?.pct ?? null;
+		const entryPct = blendedEntryPct(
+			rows.map((b) => ({ amount: Number(b.amount_cents), entryPct: b.entry_pct == null ? null : Number(b.entry_pct) })),
+			currentPct ?? fallbackPct,
+		);
+		const cashOut = currentPct != null ? cashOutPrice(staked, entryPct, currentPct, per?.odds ?? null) : 0;
+		out.push({ side, staked, entryPct, currentPct, cashOut, pnl: cashOut - staked });
+	}
+	return out;
+}
+
+// What a bettor has made on one market once money resolved: payouts
+// received minus the stakes that produced them. A cashed-out ticket
+// counts through its cash-out price; its later payout belongs to the
+// house that bought it, not the seller. count is how many of the
+// bettor's bets on the market have resolved at all.
+export function realizedFor(bets: any[]): { net: number; count: number } {
+	let net = 0, count = 0;
+	for (const b of bets) {
+		if (b.cashed_out_from) {
+			net += Number(b.cash_out_cents ?? 0) - Number(b.amount_cents);
+			count++;
+		} else if (b.status === "won" || b.status === "lost") {
+			net += Number(b.payout_cents) - Number(b.amount_cents);
+			count++;
+		} else if (b.status === "refunded") count++;
+	}
+	return { net, count };
 }
 
 async function ladderPositions(leagueId: string): Promise<{ order: string[]; pos: Map<string, number> }> {
@@ -770,6 +931,22 @@ export async function matchData(viewer: Viewer, matchId: string) {
 		};
 	};
 	const myBets = (await sql`select * from league_bets where match_id = ${m.id}::bigint and bettor_id = ${viewer.id}::bigint order by id desc`) as any[];
+	// the viewer's positions on this match's markets, for the Your
+	// position panel: open positions per side with their cash-out
+	// value, plus what they've already made on each market. Tickets
+	// the league bought back are found through cashed_out_from — the
+	// ticket itself belongs to the house now.
+	const myAll = (await sql`select * from league_bets where match_id = ${m.id}::bigint
+		and (bettor_id = ${viewer.id}::bigint or cashed_out_from = ${viewer.id}::bigint)`) as any[];
+	const posOf = (key: string, pool: any, sidesCount: number) => {
+		const rows = myAll.filter((b) => marketKeyOf(b) === key);
+		return { positions: positionFor(rows, pool, 100 / Math.max(1, sidesCount)), realized: realizedFor(rows) };
+	};
+	const positions = {
+		winner: posOf("winner", pools.winner, 2),
+		props: Object.fromEntries(pools.props.map((p) => [p.key, posOf(`prop:${p.key}`, p.pool, p.options.length)])),
+		customs: Object.fromEntries(pools.customs.map((c) => [c.id, posOf(`custom:${c.id}`, c.pool, 2)])),
+	};
 	const prizes = (await sql`select * from league_prizes where match_id = ${m.id}::bigint order by id`) as any[];
 	// the conversation: the match post and its replies, newest last
 	let thread: any[] = [];
@@ -785,6 +962,7 @@ export async function matchData(viewer: Viewer, matchId: string) {
 		aDetail: sideDetail(shaped.a.key), bDetail: sideDetail(shaped.b.key),
 		h2h: { aWins: h2h.k1Wins, bWins: h2h.k2Wins, meetings: h2h.meetings.length, last: h2h.meetings.length ? h2h.meetings[h2h.meetings.length - 1] : null },
 		myBets: myBets.map((b) => ({ id: String(b.id), side: b.side, propKey: b.prop_key, customBetId: b.custom_bet_id ? String(b.custom_bet_id) : null, amount: Number(b.amount_cents), status: b.status, payout: Number(b.payout_cents) })),
+		positions,
 		prizes: prizes.map((p) => ({ id: String(p.id), name: p.name, description: p.description, amount: p.amount_cents == null ? null : Number(p.amount_cents), winnerSide: p.winner_side, awardedAt: p.awarded_at })),
 		thread,
 		canScore: await canScore(viewer, m),
@@ -913,8 +1091,25 @@ export async function bettingData(viewer: Viewer, leagueId: string) {
 	const { pos } = await ladderPositions(leagueId);
 	const open = (await sql`select * from league_matches where league_id = ${leagueId}::bigint and status = 'scheduled' order by scheduled_at nulls last, id limit 50`) as any[];
 	const users = await collectUsers(open);
+	const myMatchBets = open.length ? (await sql`select * from league_bets where match_id = any(${sql.array(open.map((m) => String(m.id)), "INT8")})
+		and (bettor_id = ${viewer.id}::bigint or cashed_out_from = ${viewer.id}::bigint)`) as any[] : [];
 	const matches = [];
-	for (const m of open) matches.push({ match: await shapeMatch(m, users, rosterById), pools: await poolsForMatch(m, pos, roster.length) });
+	for (const m of open) {
+		const pools = await poolsForMatch(m, pos, roster.length);
+		const mine = myMatchBets.filter((b) => String(b.match_id) === String(m.id));
+		const posOf = (key: string, pool: any, sidesCount: number) => {
+			const rows = mine.filter((b) => marketKeyOf(b) === key);
+			return { positions: positionFor(rows, pool, 100 / Math.max(1, sidesCount)), realized: realizedFor(rows) };
+		};
+		matches.push({
+			match: await shapeMatch(m, users, rosterById), pools,
+			positions: {
+				winner: posOf("winner", pools.winner, 2),
+				props: Object.fromEntries(pools.props.map((p) => [p.key, posOf(`prop:${p.key}`, p.pool, p.options.length)])),
+				customs: Object.fromEntries(pools.customs.map((c) => [c.id, posOf(`custom:${c.id}`, c.pool, 2)])),
+			},
+		});
+	}
 	const mine = (await sql`select b.*, m.player_a, m.player_b, m.team_a, m.team_b, m.kind, m.status as match_status, e.question as event_question
 		from league_bets b
 		left join league_matches m on m.id = b.match_id
@@ -935,6 +1130,15 @@ export async function bettingData(viewer: Viewer, leagueId: string) {
 	const events = [];
 	for (const e of eventRows) {
 		if (e.status === "setup" && !access.commissioner) continue;
+		// a voided event stays on the market lists for an hour after
+		// the void, then drops off them (the controls tab keeps it —
+		// the league still manages and can delete it from there).
+		// Events voided before voided_at existed fall back to the
+		// settlement timestamp the void used to write.
+		if (e.status === "void") {
+			const at = e.voided_at ?? e.settled_at;
+			if (at && Date.now() - new Date(at).getTime() >= 3600_000) continue;
+		}
 		events.push(await shapeEvent(viewer, e));
 	}
 	const bettorUsers = await usersByIds(settled.map((r) => r.id));
@@ -991,11 +1195,14 @@ export async function controlsData(viewer: Viewer, leagueId: string) {
 		const bets = (await sql`select b.*, u.screen_name as bettor from league_bets b join users u on u.id = b.bettor_id
 			where b.match_id = ${m.id}::bigint order by b.amount_cents desc limit 100`) as any[];
 		openWagered += bets.filter((b) => b.status === "open").reduce((s, b) => s + Number(b.amount_cents), 0);
+		const seeds = (await sql`select s.*, u.screen_name as by from league_market_seeds s join users u on u.id = s.seeded_by
+			where s.match_id = ${m.id}::bigint order by s.id desc limit 20`) as any[];
 		out.push({
 			match: await shapeMatch(m, users, rosterById),
 			pools,
 			bettingClosed: !!m.betting_closed,
 			closures,
+			seeds: seeds.map((s) => ({ id: String(s.id), marketKey: s.market_key as string, amount: Number(s.amount_cents), by: s.by, status: s.status, at: s.created_at })),
 			bets: bets.map((b) => ({ id: String(b.id), bettor: b.bettor, marketKey: marketKeyOf(b), side: b.side, amount: Number(b.amount_cents), status: b.status, payout: Number(b.payout_cents) })),
 		});
 	}
@@ -1009,9 +1216,14 @@ export async function controlsData(viewer: Viewer, leagueId: string) {
 		const bets = (await sql`select b.*, u.screen_name as bettor from league_bets b join users u on u.id = b.bettor_id
 			where b.event_id = ${e.id}::bigint order by b.amount_cents desc limit 100`) as any[];
 		openWagered += bets.filter((b) => b.status === "open").reduce((s, b) => s + Number(b.amount_cents), 0);
+		const seeds = (await sql`select s.*, u.screen_name as by from league_market_seeds s join users u on u.id = s.seeded_by
+			where s.event_id = ${e.id}::bigint order by s.id desc limit 20`) as any[];
 		eventsOut.push(ensurePool({
 			id: String(e.id), question: e.question, status: e.status, winner: e.winner_outcome,
-			outcomes, pool: poolSummary(bets, outcomes.map((o) => o.key)),
+			createdBy: e.creator_id ? String(e.creator_id) : null,
+			canDelete: String(e.creator_id) === viewer.id || isRootViewer(viewer) || viewer.role === "admin",
+			outcomes, pool: poolSummary(bets, outcomes.map((o) => o.key), await seedTotalForEvent(String(e.id))),
+			seeds: seeds.map((s) => ({ id: String(s.id), marketKey: s.market_key as string, amount: Number(s.amount_cents), by: s.by, status: s.status, at: s.created_at })),
 			bets: bets.map((b) => ({ id: String(b.id), bettor: b.bettor, side: b.side, amount: Number(b.amount_cents), status: b.status, payout: Number(b.payout_cents) })),
 		}));
 	}
@@ -1076,12 +1288,12 @@ export async function placeBet(viewer: Viewer, input: any) {
 		if (!access.member && !(access.isPublic && access.outsiderBetting))
 			throw new LeagueError(access.isPublic ? "Betting on this league is members-only." : "This league is private — your account isn't on its list.");
 		if (m.status !== "scheduled") throw new LeagueError("Betting closes when the match goes live.");
-		let side: string, propKey: string | null = null, customBetId: string | null = null, line: number | null = null;
+		let side: string, propKey: string | null = null, customBetId: string | null = null, line: number | null = null, customQuestion = "";
 		if (input.customBetId) {
 			const [c] = await tx`select * from league_custom_bets where id = ${String(input.customBetId)}::bigint and match_id = ${m.id}::bigint`;
 			if (!c || c.status !== "open") throw new LeagueError("That market isn't open.");
 			if (input.option !== "a" && input.option !== "b") throw new LeagueError("Pick a side.");
-			side = input.option; customBetId = String(c.id);
+			side = input.option; customBetId = String(c.id); customQuestion = c.question;
 		} else if (input.propKey) {
 			const def = propDef(String(input.propKey));
 			if (!def || !def.options.includes(String(input.option))) throw new LeagueError("Pick one of the prop's outcomes.");
@@ -1104,10 +1316,28 @@ export async function placeBet(viewer: Viewer, input: any) {
 		}
 		if (!bettingOpenFor({ status: m.status, matchClosed: !!m.betting_closed, closures }, key))
 			throw new LeagueError("Betting on that market is closed.");
-		await debitWallet(tx, viewer.id, amount, "this bet");
+		// the entry: the implied percentage this side shows as the bet
+		// lands, recorded on the bet — the cash-out price is measured
+		// against it later. An empty pool has no percentage yet, so the
+		// entry is the displayed opening line (winner market) or an
+		// even split across the market's sides.
+		const marketBets = (await tx`select side, amount_cents, status from league_bets where match_id = ${m.id}::bigint
+			and ${propKey ? tx`prop_key = ${propKey}` : customBetId ? tx`custom_bet_id = ${customBetId}::bigint` : tx`prop_key is null and custom_bet_id is null`}`) as any[];
+		const sides = customBetId ? ["a", "b"] : propKey ? propDef(propKey)!.options : [sideKeyOf(m, "a"), sideKeyOf(m, "b")];
+		let entryPct = poolSummary(marketBets, sides).per.find((p) => p.side === side)?.pct ?? null;
+		if (entryPct == null) {
+			if (!propKey && !customBetId) {
+				const { pos } = await ladderPositions(String(m.league_id ?? DEFAULT_LEAGUE_ID));
+				const rosterCount = (await rosterRows(String(m.league_id ?? DEFAULT_LEAGUE_ID))).length;
+				const ol = openingLine(m, pos, rosterCount);
+				entryPct = side === sideKeyOf(m, "a") ? ol.a : ol.b;
+			} else entryPct = 100 / sides.length;
+		}
+		const note = customBetId ? `Bet — ${customQuestion || "league market"}` : propKey ? `Bet — ${propDef(propKey)!.label(Number(m.best_of))}` : "Bet — match winner";
 		const id = newId();
-		await tx`insert into league_bets (id, match_id, bettor_id, side, prop_key, custom_bet_id, line, amount_cents)
-			values (${id}::bigint, ${m.id}::bigint, ${viewer.id}::bigint, ${side}, ${propKey}, ${customBetId}::bigint, ${line}, ${amount})`;
+		await escrowIn(tx, viewer.id, amount, note, `bet:${id}`);
+		await tx`insert into league_bets (id, match_id, bettor_id, side, prop_key, custom_bet_id, line, amount_cents, entry_pct)
+			values (${id}::bigint, ${m.id}::bigint, ${viewer.id}::bigint, ${side}, ${propKey}, ${customBetId}::bigint, ${line}, ${amount}, ${entryPct})`;
 		// the balance is read on the transaction itself: balanceOf goes
 		// through the shared pool, whose wallet upsert waits on this
 		// transaction's own wallet lock and deadlocks against it
@@ -1167,6 +1397,7 @@ async function customBetCreateFn(viewer: Viewer, b: any) {
 async function voidCustomBetTx(tx: Tx, c: any) {
 	const bets = (await tx`select * from league_bets where custom_bet_id = ${c.id}::bigint and status = 'open' for update`) as any[];
 	await applyOutcomes(tx, bets, refundOutcomes(bets.map((x) => ({ id: String(x.id), side: String(x.side), amount: Number(x.amount_cents) }))));
+	await returnSeedsTx(tx, await activeSeedsTx(tx, { matchId: String(c.match_id), marketKey: `custom:${c.id}` }), c.question);
 	await tx`update league_custom_bets set status = 'void', settled_at = now() where id = ${c.id}::bigint`;
 }
 
@@ -1182,7 +1413,10 @@ async function customBetSettleFn(viewer: Viewer, b: any) {
 		const [m] = await tx`select status from league_matches where id = ${c.match_id}::bigint`;
 		if (m?.status !== "finished") throw new LeagueError("The match hasn't finished yet.");
 		const bets = (await tx`select * from league_bets where custom_bet_id = ${c.id}::bigint and status = 'open' for update`) as any[];
-		await applyOutcomes(tx, bets, poolPayouts(bets.map((x) => ({ id: String(x.id), side: String(x.side), amount: Number(x.amount_cents) })), b.option));
+		const seeds = await activeSeedsTx(tx, { matchId: String(c.match_id), marketKey: `custom:${c.id}` });
+		const outcomes = poolPayouts(bets.map((x) => ({ id: String(x.id), side: String(x.side), amount: Number(x.amount_cents) })), b.option, seedSum(seeds));
+		await applyOutcomes(tx, bets, outcomes, `Payout — ${c.question}`);
+		await resolveSeedsTx(tx, seeds, [...outcomes.values()].some((o) => o.status === "won"), c.question);
 		await tx`update league_custom_bets set status = 'settled', winner_option = ${b.option}, settled_at = now() where id = ${c.id}::bigint`;
 	});
 	await audit(viewer, "league_custom_bet_settle", String(b.id), { option: b.option });
@@ -1228,7 +1462,7 @@ const eventOutcomes = async (tx: Tx, eventId: string) =>
 async function snapshotEventTx(tx: Tx, eventId: string) {
 	const outcomes = await eventOutcomes(tx, eventId);
 	const bets = (await tx`select side, amount_cents, status from league_bets where event_id = ${eventId}::bigint`) as any[];
-	const pool = poolSummary(bets, outcomes.map((o) => o.key));
+	const pool = poolSummary(bets, outcomes.map((o) => o.key), await seedTotalForEvent(eventId, tx));
 	const pcts: Record<string, number | null> = {};
 	for (const p of pool.per) pcts[p.side] = p.pct;
 	await tx`insert into league_event_snapshots (id, event_id, total_cents, pcts)
@@ -1323,7 +1557,10 @@ async function eventSettleFn(viewer: Viewer, b: any) {
 		const outcomes = await eventOutcomes(tx, String(e.id));
 		if (!outcomes.some((o) => o.key === outcome)) throw new LeagueError("Pick one of the event's outcomes.");
 		const bets = (await tx`select * from league_bets where event_id = ${e.id}::bigint and status = 'open' for update`) as any[];
-		await applyOutcomes(tx, bets, poolPayouts(bets.map((x) => ({ id: String(x.id), side: String(x.side), amount: Number(x.amount_cents) })), outcome));
+		const seeds = await activeSeedsTx(tx, { eventId: String(e.id), marketKey: "event" });
+		const settled = poolPayouts(bets.map((x) => ({ id: String(x.id), side: String(x.side), amount: Number(x.amount_cents) })), outcome, seedSum(seeds));
+		await applyOutcomes(tx, bets, settled, `Payout — ${e.question}`);
+		await resolveSeedsTx(tx, seeds, [...settled.values()].some((o) => o.status === "won"), e.question);
 		await tx`update league_events set status = 'settled', winner_outcome = ${outcome}, settled_at = now() where id = ${e.id}::bigint`;
 	});
 	await audit(viewer, "league_event_settle", String(e0.id), { outcome });
@@ -1339,9 +1576,36 @@ async function eventVoidFn(viewer: Viewer, b: any) {
 		if (e.status === "settled" || e.status === "void") throw new LeagueError("That event is already finished.");
 		const bets = (await tx`select * from league_bets where event_id = ${e.id}::bigint and status = 'open' for update`) as any[];
 		await applyOutcomes(tx, bets, refundOutcomes(bets.map((x) => ({ id: String(x.id), side: String(x.side), amount: Number(x.amount_cents) }))));
-		await tx`update league_events set status = 'void', settled_at = now() where id = ${e.id}::bigint`;
+		await returnSeedsTx(tx, await activeSeedsTx(tx, { eventId: String(e.id), marketKey: "event" }), e.question);
+		await tx`update league_events set status = 'void', settled_at = now(), voided_at = now() where id = ${e.id}::bigint`;
 	});
 	await audit(viewer, "league_event_void", String(e0.id), {});
+	return { ok: true };
+}
+
+// Deleting an event outright — the creator's right, or an admin's;
+// a league operator who didn't create it can't (cole, Dec 14). The
+// money rules run in the same transaction: an event still holding
+// stakes refunds every one in full and returns its seeds first (the
+// void path), so escrowed money is never destroyed with the row; a
+// settled or void event's money is already resolved. The row goes
+// with everything on it (bets, outcomes, snapshots, seeds cascade).
+async function eventDeleteFn(viewer: Viewer, b: any) {
+	const e0 = await getEvent(String(b.eventId));
+	const isAdmin = isRootViewer(viewer) || viewer.role === "admin";
+	if (String(e0.creator_id) !== viewer.id && !isAdmin)
+		throw new LeagueError("Only the event's creator or an admin can delete it.");
+	await sql.begin(async (tx) => {
+		const [e] = await tx`select * from league_events where id = ${e0.id}::bigint for update`;
+		if (!e) throw new LeagueError("No such event.");
+		if (e.status === "open" || e.status === "closed") {
+			const bets = (await tx`select * from league_bets where event_id = ${e.id}::bigint and status = 'open' for update`) as any[];
+			await applyOutcomes(tx, bets, refundOutcomes(bets.map((x) => ({ id: String(x.id), side: String(x.side), amount: Number(x.amount_cents) }))));
+			await returnSeedsTx(tx, await activeSeedsTx(tx, { eventId: String(e.id), marketKey: "event" }), e.question);
+		}
+		await tx`delete from league_events where id = ${e.id}::bigint`;
+	});
+	await audit(viewer, "league_event_delete", String(e0.id), { leagueId: String(e0.league_id ?? DEFAULT_LEAGUE_ID), status: e0.status });
 	return { ok: true };
 }
 
@@ -1351,10 +1615,12 @@ async function eventVoidFn(viewer: Viewer, b: any) {
 async function shapeEvent(viewer: Viewer, e: any) {
 	const outcomes = await eventOutcomes(sql, String(e.id));
 	const bets = (await sql`select side, amount_cents, status from league_bets where event_id = ${e.id}::bigint`) as any[];
-	const pool = poolSummary(bets, outcomes.map((o) => o.key));
+	const pool = poolSummary(bets, outcomes.map((o) => o.key), await seedTotalForEvent(String(e.id)));
 	const snaps = (await sql`select pcts, created_at from league_event_snapshots where event_id = ${e.id}::bigint order by id`) as any[];
 	const mine = (await sql`select id::text as id, side, amount_cents, status, payout_cents from league_bets
 		where event_id = ${e.id}::bigint and bettor_id = ${viewer.id}::bigint order by id desc`) as any[];
+	const myAll = (await sql`select * from league_bets where event_id = ${e.id}::bigint
+		and (bettor_id = ${viewer.id}::bigint or cashed_out_from = ${viewer.id}::bigint)`) as any[];
 	const series = snaps.map((s) => ({ at: s.created_at, pcts: s.pcts ?? {} }));
 	// chart ranges for the market view's tabs: all of it, plus the last
 	// day / last hour of the recorded history when those are a real
@@ -1368,10 +1634,15 @@ async function shapeEvent(viewer: Viewer, e: any) {
 	};
 	return ensurePool({
 		id: String(e.id), question: e.question, status: e.status, winner: e.winner_outcome,
+		createdBy: e.creator_id ? String(e.creator_id) : null,
+		// deletion is the creator's or an admin's — never a league
+		// operator who didn't create the event (cole, Dec 14)
+		canDelete: String(e.creator_id) === viewer.id || isRootViewer(viewer) || viewer.role === "admin",
 		outcomes: outcomes.map((o) => ({ key: o.key, label: o.label })),
 		pool,
 		charts: { all: chartFor(series), d1: windowed(24 * 3600_000), h1: windowed(3600_000), spark: eventChartSvg(series, outcomes, { spark: true }) },
 		myBets: mine.map((x) => ({ id: x.id, side: x.side, amount: Number(x.amount_cents), status: x.status, payout: Number(x.payout_cents) })),
+		position: { positions: positionFor(myAll, pool, 100 / Math.max(1, outcomes.length)), realized: realizedFor(myAll) },
 	});
 }
 
@@ -1392,10 +1663,15 @@ export async function placeEventBet(viewer: Viewer, input: any) {
 		const outcomes = await eventOutcomes(tx, String(e.id));
 		const side = String(input.outcome ?? "");
 		if (!outcomes.some((o) => o.key === side)) throw new LeagueError("Pick one of the event's outcomes.");
-		await debitWallet(tx, viewer.id, amount, "this bet");
+		// the entry: this outcome's implied percentage as the bet
+		// lands (an even split while the pool is empty), recorded on
+		// the bet for the cash-out price
+		const prior = (await tx`select side, amount_cents, status from league_bets where event_id = ${e.id}::bigint`) as any[];
+		const entryPct = poolSummary(prior, outcomes.map((o) => o.key)).per.find((p) => p.side === side)?.pct ?? 100 / outcomes.length;
 		const id = newId();
-		await tx`insert into league_bets (id, event_id, bettor_id, side, amount_cents)
-			values (${id}::bigint, ${e.id}::bigint, ${viewer.id}::bigint, ${side}, ${amount})`;
+		await escrowIn(tx, viewer.id, amount, `Bet — ${e.question}`, `bet:${id}`);
+		await tx`insert into league_bets (id, event_id, bettor_id, side, amount_cents, entry_pct)
+			values (${id}::bigint, ${e.id}::bigint, ${viewer.id}::bigint, ${side}, ${amount}, ${entryPct})`;
 		await snapshotEventTx(tx, String(e.id));
 		// the balance is read on the transaction itself: balanceOf goes
 		// through the shared pool, whose wallet upsert waits on this
@@ -1681,6 +1957,13 @@ export async function sportsApi(req: Request, viewer: Viewer | null, action: str
 			const aIds = await resolveSideIds(b, kind, "a");
 			const bIds = await resolveSideIds(b, kind, "b");
 			if (aIds.some((id) => bIds.includes(id))) throw new LeagueError("A player can't be on both sides.");
+			// a custom opening line, when one was typed in: two whole
+			// percentages summing to 100, or it isn't a line
+			let line: { a: number; b: number } | null = null;
+			if (b.lineA != null || b.lineB != null) {
+				line = cleanLine(b.lineA, b.lineB);
+				if (!line) throw new LeagueError("The opening line is two whole percentages that add up to 100.");
+			}
 			const out = await sql.begin(async (tx) => {
 				for (const id of [...aIds, ...bIds]) await ensurePlayerTx(tx, lid, id, viewer!.id);
 				return createMatchTx(tx, viewer!, {
@@ -1689,6 +1972,7 @@ export async function sportsApi(req: Request, viewer: Viewer | null, action: str
 					bestOf: Number(b.bestOf) || meta.sport.bestOf, pointsToWin: Number(b.pointsToWin) || meta.sport.pointsToWin,
 					handicapA: b.handicapA == null ? undefined : Number(b.handicapA),
 					handicapB: b.handicapB == null ? undefined : Number(b.handicapB),
+					lineA: line?.a ?? null, lineB: line?.b ?? null,
 				});
 			});
 			await audit(viewer!, "league_match_create", String(out.id), { leagueId: lid, kind });
@@ -1910,6 +2194,156 @@ export async function sportsApi(req: Request, viewer: Viewer | null, action: str
 }
 
 
+// -------------------------------------------------------- cashing out
+// The league buys the ticket: a position's cash-out price is paid by
+// the house, and the ticket's ownership moves to the house account —
+// settlement then pays the house if the side wins, and a void refunds
+// the house, both through the untouched pool machinery. The house is
+// the instance's money account (@money) when one is configured — the
+// house for every other league money flow, endless purse included —
+// and otherwise the league's first operator.
+async function houseAccount(tx: Tx, leagueId: string): Promise<string> {
+	const feed = await feedAccount();
+	if (feed) return feed.id;
+	const [op] = await tx`select user_id::text as id from league_operators where league_id = ${leagueId}::bigint order by created_at, user_id limit 1`;
+	if (op) return op.id as string;
+	throw new LeagueError("This league has no house account to buy the ticket.");
+}
+
+// Cash out one whole position (all of the bettor's open bets on one
+// side of one market) in one transaction: the price is computed from
+// the pool as it stands, the house pays it, and the bets change owner
+// with their cash-out record written on them. The stakes stay in
+// escrow — only the owner changes — so the escrow balance still
+// equals the open stakes plus the active seeds afterwards.
+async function cashOutTx(tx: Tx, viewer: Viewer, args: {
+	leagueId: string; label: string; side: string; pool: ReturnType<typeof poolSummary>; fallbackPct: number;
+	bets: any[]; // the bettor's open bets on the market, locked
+}): Promise<{ price: number }> {
+	const mine = args.bets.filter((b) => String(b.side) === args.side);
+	if (!mine.length) throw new LeagueError("You have no open position there.");
+	const [position] = positionFor(mine, args.pool, args.fallbackPct);
+	if (!position) throw new LeagueError("You have no open position there.");
+	const price = position.cashOut;
+	const house = await houseAccount(tx, args.leagueId);
+	if (price > 0) {
+		await debitWallet(tx, house, price, "this cash out");
+		await creditWallet(tx, viewer.id, price);
+		await tx`insert into money_transfers (id, sender_id, recipient_id, amount_cents, note, idem, federation_status)
+			values (${newId()}::bigint, ${house}::bigint, ${viewer.id}::bigint, ${price}, ${`Cash out — ${args.label}`.slice(0, 140)}, ${`cashout:${mine.map((b) => String(b.id)).join(".")}`}, 'complete') on conflict do nothing`;
+	}
+	// the price is the position's; each ticket carries its pro-rata
+	// share of it (floors, then the leftover cents to the earliest
+	// tickets) so the per-bet records sum to the price exactly
+	let left = price;
+	for (const [i, b] of mine.entries()) {
+		const share = i === mine.length - 1 ? left : Math.floor((price * Number(b.amount_cents)) / position.staked);
+		left -= share;
+		await tx`update league_bets set bettor_id = ${house}::bigint, cashed_out_from = ${viewer.id}::bigint,
+			cash_out_cents = ${share}, cashed_out_at = now() where id = ${b.id}::bigint`;
+	}
+	return { price };
+}
+
+async function cashOutFn(viewer: Viewer, b: any) {
+	const side = String(b.side ?? "");
+	if (b.eventId) {
+		const e0 = await getEvent(String(b.eventId));
+		const lid = String(e0.league_id ?? DEFAULT_LEAGUE_ID);
+		let out: { price: number } | null = null;
+		await sql.begin(async (tx) => {
+			const [e] = await tx`select * from league_events where id = ${e0.id}::bigint for update`;
+			if (!e) throw new LeagueError("No such event.");
+			if (e.status !== "open") throw new LeagueError("Cash out needs the market open — betting has closed on that one.");
+			const outcomes = await eventOutcomes(tx, String(e.id));
+			if (!outcomes.some((o) => o.key === side)) throw new LeagueError("Pick one of the event's outcomes.");
+			const all = (await tx`select * from league_bets where event_id = ${e.id}::bigint for update`) as any[];
+			const pool = poolSummary(all, outcomes.map((o) => o.key), await seedTotalForEvent(String(e.id), tx));
+			out = await cashOutTx(tx, viewer, {
+				leagueId: lid, label: e.question, side, pool, fallbackPct: 100 / Math.max(1, outcomes.length),
+				bets: all.filter((x) => String(x.bettor_id) === viewer.id && x.status === "open"),
+			});
+		});
+		await audit(viewer, "league_cash_out", String(e0.id), { event: true, side, price: out!.price });
+		return { ok: true, price: out!.price };
+	}
+	const m0 = await getMatch(String(b.matchId));
+	const lid = lidOfMatch(m0);
+	const key = marketKeyCheck(b.marketKey ?? "winner");
+	let out: { price: number } | null = null;
+	await sql.begin(async (tx) => {
+		const [m] = await tx`select * from league_matches where id = ${m0.id}::bigint for update`;
+		const closures = new Set(((await tx`select market_key from league_market_closures where match_id = ${m.id}::bigint`) as any[]).map((r) => r.market_key as string));
+		if (!bettingOpenFor({ status: m.status, matchClosed: !!m.betting_closed, closures }, key))
+			throw new LeagueError("Cash out needs the market open — betting has closed on that one.");
+		let label = "match winner", custom: any = null;
+		if (key.startsWith("custom:")) {
+			const [c] = await tx`select * from league_custom_bets where id = ${key.slice(7)}::bigint and match_id = ${m.id}::bigint`;
+			if (!c || c.status !== "open") throw new LeagueError("That market isn't open.");
+			custom = c; label = c.question;
+			if (side !== "a" && side !== "b") throw new LeagueError("Pick a side.");
+		} else if (key.startsWith("prop:")) {
+			const def = propDef(key.slice(5));
+			if (!def || !def.options.includes(side)) throw new LeagueError("Pick one of the prop's outcomes.");
+			label = def.label(Number(m.best_of));
+		} else if (side !== sideKeyOf(m, "a") && side !== sideKeyOf(m, "b")) throw new LeagueError("Pick one of the two sides.");
+		const all = (await tx`select * from league_bets where match_id = ${m.id}::bigint for update`) as any[];
+		const inMarket = (x: any) => marketKeyOf(x) === key;
+		const seeds = await activeSeedsTx(tx, { matchId: String(m.id), marketKey: key });
+		const sides = custom ? ["a", "b"] : key.startsWith("prop:") ? propDef(key.slice(5))!.options : [sideKeyOf(m, "a"), sideKeyOf(m, "b")];
+		const pool = poolSummary(all.filter(inMarket), sides, seedSum(seeds));
+		out = await cashOutTx(tx, viewer, {
+			leagueId: lid, label, side, pool, fallbackPct: 100 / sides.length,
+			bets: all.filter((x) => inMarket(x) && String(x.bettor_id) === viewer.id && x.status === "open"),
+		});
+	});
+	await audit(viewer, "league_cash_out", String(m0.id), { marketKey: key, side, price: out!.price });
+	return { ok: true, price: out!.price };
+}
+
+// ------------------------------------------------- history annotation
+// What the money history shows for league transfers, derived from the
+// bets' and seeds' live state at read time — never a label frozen at
+// placement. A stake into escrow reads as a HOLD while its bet is
+// open and takes the bet's final state afterwards; a cash-out entry
+// carries the position's stake so the history can show the +/−.
+export type BetTransferState = { kind: "bet" | "payout" | "refund" | "seed" | "seedback" | "cashout"; state: string; stake: number | null };
+export async function betTransferStates(transferIds: string[]): Promise<Map<string, BetTransferState>> {
+	const out = new Map<string, BetTransferState>();
+	if (!transferIds.length) return out;
+	const rows = (await sql`select id::text as id, idem from money_transfers where id = any(${sql.array(transferIds, "INT8")})`) as any[];
+	const wanted = new Map<string, { transferId: string; kind: BetTransferState["kind"]; ref: string }>();
+	for (const r of rows) {
+		const m = /^(bet|payout|refund|seed|seedback|cashout):(.+)$/.exec(String(r.idem ?? ""));
+		if (m) wanted.set(r.id as string, { transferId: r.id as string, kind: m[1] as BetTransferState["kind"], ref: m[2]! });
+	}
+	if (!wanted.size) return out;
+	const betIds = [...new Set([...wanted.values()].filter((w) => w.kind === "bet" || w.kind === "payout" || w.kind === "refund").map((w) => w.ref))];
+	const cashBetIds = [...new Set([...wanted.values()].filter((w) => w.kind === "cashout").flatMap((w) => w.ref.split(".")))];
+	const seedIds = [...new Set([...wanted.values()].filter((w) => w.kind === "seed" || w.kind === "seedback").map((w) => w.ref))];
+	const bets = betIds.length ? (await sql`select id::text as id, status, cashed_out_from from league_bets where id = any(${sql.array(betIds, "INT8")})`) as any[] : [];
+	const cashBets = cashBetIds.length ? (await sql`select id::text as id, amount_cents from league_bets where id = any(${sql.array(cashBetIds, "INT8")})`) as any[] : [];
+	const seeds = seedIds.length ? (await sql`select id::text as id, status from league_market_seeds where id = any(${sql.array(seedIds, "INT8")})`) as any[] : [];
+	const betById = new Map(bets.map((x) => [x.id as string, x]));
+	const cashById = new Map(cashBets.map((x) => [x.id as string, x]));
+	const seedById = new Map(seeds.map((x) => [x.id as string, x]));
+	for (const w of wanted.values()) {
+		if (w.kind === "bet") {
+			const bet = betById.get(w.ref);
+			out.set(w.transferId, { kind: "bet", state: bet ? (bet.cashed_out_from ? "cashed" : String(bet.status)) : "open", stake: null });
+		} else if (w.kind === "payout" || w.kind === "refund") {
+			out.set(w.transferId, { kind: w.kind, state: w.kind, stake: null });
+		} else if (w.kind === "cashout") {
+			const stake = w.ref.split(".").reduce((s, id) => s + Number(cashById.get(id)?.amount_cents ?? 0), 0);
+			out.set(w.transferId, { kind: "cashout", state: "cashed", stake });
+		} else {
+			const seed = seedById.get(w.ref);
+			out.set(w.transferId, { kind: w.kind, state: seed ? String(seed.status) : "active", stake: null });
+		}
+	}
+	return out;
+}
+
 export async function bettingApi(req: Request, viewer: Viewer | null, action: string): Promise<Response> {
 	return dispatch(req, viewer, action, {
 		leagues: async () => bettingLeagues(viewer!),
@@ -1972,6 +2406,7 @@ export async function bettingApi(req: Request, viewer: Viewer | null, action: st
 				const bets = (await tx`select * from league_bets where match_id = ${fresh.id}::bigint and status = 'open' for update`) as any[];
 				const mine = bets.filter((x) => marketKeyOf(x) === key);
 				await applyOutcomes(tx, mine, refundOutcomes(mine.map((x) => ({ id: String(x.id), side: String(x.side), amount: Number(x.amount_cents) }))));
+				await returnSeedsTx(tx, await activeSeedsTx(tx, { matchId: String(fresh.id), marketKey: key }), key === "winner" ? "match winner" : key);
 				await tx`insert into league_market_closures (match_id, market_key, closed_by) values (${fresh.id}::bigint, ${key}, ${viewer!.id}::bigint) on conflict do nothing`;
 			});
 			await audit(viewer!, "league_market_void", String(m.id), { marketKey: key });
@@ -1997,6 +2432,89 @@ export async function bettingApi(req: Request, viewer: Viewer | null, action: st
 			await audit(viewer!, "league_market_delete", String(m.id), { marketKey: key });
 			return { ok: true };
 		},
+		// a commissioner-set opening line for a match's winner market:
+		// two whole percentages summing to 100, set at creation or from
+		// the controls while the match is still scheduled — and only
+		// while no bets are in, since once money lands the pool is the
+		// line. Clearing it hands the line back to the ladder.
+		matchLine: async (b) => {
+			const m = await getMatch(String(b.matchId));
+			await comm(viewer, lidOfMatch(m));
+			await sql.begin(async (tx) => {
+				const [fresh] = await tx`select * from league_matches where id = ${m.id}::bigint for update`;
+				if (fresh.status !== "scheduled") throw new LeagueError("The opening line can only be set before the match starts.");
+				const [{ n }] = await tx`select count(*)::int as n from league_bets where match_id = ${fresh.id}::bigint
+					and prop_key is null and custom_bet_id is null and status in ('open', 'won', 'lost')`;
+				if (n > 0) throw new LeagueError("Bets are already in on the winner market — the pool sets the line now.");
+				if (b.clear) {
+					await tx`update league_matches set line_a = null, line_b = null where id = ${fresh.id}::bigint`;
+					return;
+				}
+				const line = cleanLine(b.lineA, b.lineB);
+				if (!line) throw new LeagueError("The opening line is two whole percentages that add up to 100.");
+				await tx`update league_matches set line_a = ${line.a}, line_b = ${line.b} where id = ${fresh.id}::bigint`;
+			});
+			await audit(viewer!, "league_match_line", String(m.id), { lineA: b.clear ? null : Number(b.lineA), lineB: b.clear ? null : Number(b.lineB), cleared: !!b.clear });
+			return { ok: true };
+		},
+		// league pot seeding: a commissioner puts a predetermined
+		// amount of their own Equicoins into a market's pot, from the
+		// account performing the action. The seed has no side: winners
+		// split it with the pool, and it comes back if nobody backed
+		// the winner or the market is voided. Only while the market
+		// is open for betting.
+		marketSeed: async (b) => {
+			const amount = Number(b.amountCents);
+			if (!Number.isSafeInteger(amount) || amount <= 0) throw new LeagueError("The seed is a whole number of cents over $0.");
+			if (b.eventId) {
+				const e0 = await getEvent(String(b.eventId));
+				await comm(viewer, String(e0.league_id ?? DEFAULT_LEAGUE_ID));
+				const seedId = newId();
+				await sql.begin(async (tx) => {
+					const [e] = await tx`select * from league_events where id = ${e0.id}::bigint for update`;
+					if (!e || e.status !== "open") throw new LeagueError("Seeding needs the event open for betting.");
+					await escrowIn(tx, viewer!.id, amount, `League seed — ${e.question}`, `seed:${seedId}`);
+					await tx`insert into league_market_seeds (id, league_id, event_id, market_key, seeded_by, amount_cents)
+						values (${seedId}::bigint, ${e.league_id}::bigint, ${e.id}::bigint, 'event', ${viewer!.id}::bigint, ${amount})`;
+					await snapshotEventTx(tx, String(e.id));
+				});
+				await audit(viewer!, "league_market_seed", String(e0.id), { amountCents: amount, market: "event" });
+				return { ok: true };
+			}
+			const m = await getMatch(String(b.matchId));
+			await comm(viewer, lidOfMatch(m));
+			const key = marketKeyCheck(b.marketKey ?? "winner");
+			const seedId = newId();
+			await sql.begin(async (tx) => {
+				const [fresh] = await tx`select * from league_matches where id = ${m.id}::bigint for update`;
+				let label = "match winner";
+				if (key.startsWith("custom:")) {
+					const [c] = await tx`select * from league_custom_bets where id = ${key.slice(7)}::bigint and match_id = ${fresh.id}::bigint`;
+					if (!c || c.status !== "open") throw new LeagueError("That market isn't open.");
+					label = c.question;
+				} else if (key.startsWith("prop:")) {
+					const def = propDef(key.slice(5));
+					if (!def) throw new LeagueError("No such prop market.");
+					if (fresh.props_enabled === false) throw new LeagueError("That market isn't offered on this match.");
+					const [gone] = await tx`select 1 from league_market_removals where match_id = ${fresh.id}::bigint and market_key = ${key}`;
+					if (gone) throw new LeagueError("That market has been deleted by the league.");
+					label = def.label(Number(fresh.best_of));
+				}
+				const closures = new Set(((await tx`select market_key from league_market_closures where match_id = ${fresh.id}::bigint`) as any[]).map((r) => r.market_key as string));
+				if (!bettingOpenFor({ status: fresh.status, matchClosed: !!fresh.betting_closed, closures }, key))
+					throw new LeagueError("That market isn't open for betting.");
+				await escrowIn(tx, viewer!.id, amount, `League seed — ${label}`, `seed:${seedId}`);
+				await tx`insert into league_market_seeds (id, league_id, match_id, market_key, seeded_by, amount_cents)
+					values (${seedId}::bigint, ${fresh.league_id}::bigint, ${fresh.id}::bigint, ${key}, ${viewer!.id}::bigint, ${amount})`;
+			});
+			await audit(viewer!, "league_market_seed", String(m.id), { amountCents: amount, marketKey: key });
+			return { ok: true };
+		},
+		// cash out a whole position: the league buys the ticket at
+		// its current value (see cashOutFn)
+		cashOut: async (b) => cashOutFn(viewer!, b),
+		// delete a custom event outright: its creator, or an admin
+		eventDelete: async (b) => eventDeleteFn(viewer!, b),
 	});
 }
 

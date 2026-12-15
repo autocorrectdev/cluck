@@ -145,8 +145,13 @@ export async function menuLinks(userId: string): Promise<MenuLink[]> {
 	if (u?.org) links.push({ href: "/business", text: "Business", description: "Analytics, jobs, radar and priority support for your organisation.", icon: STATS, where: "both" });
 	if (u?.org) links.push({ href: "/ads-manager", text: "Ads Manager", description: "Campaigns, performance and billing for your organisation's ads.", icon: MEGAPHONE, viewBox: "0 -960 960 960", where: "both" });
 	links.push({ href: "/giveaways", text: "Giveaways", description: "Catch a giveaway and win Equicoins.", icon: MONEY_ICON, where: "both" });
-	links.push({ href: "/sports", text: "Sports", description: "The league: standings, matches and player profiles.", icon: MONEY_ICON, where: "both" });
-	links.push({ href: "/betting", text: "Betting", description: "Bet Equicoins on league matches.", icon: MONEY_ICON, where: "both" });
+	// Sports and Betting are side-bar entries (where "nav"), like
+	// Equicoins above: the side bar is the client's drawer on a phone,
+	// so that's where mobile users actually navigate — the More menu
+	// copies (their old "both") never reached them there. One surface
+	// each, no duplicates.
+	links.push({ href: "/sports", text: "Sports", description: "The league: standings, matches and player profiles.", icon: STATS, where: "nav" });
+	links.push({ href: "/betting", text: "Betting", description: "Bet Equicoins on league matches.", icon: MONEY_ICON, iconOn: MONEY_ICON_FILLED, where: "nav" });
 	if (u?.gold) links.push({ href: "/account/decor", text: "Profile decor", description: "Dress your profile with a theme, background and avatar frame from Steam.", icon: PALETTE, viewBox: "0 -960 960 960", where: "settings" });
 	links.push({ href: "/account/post-details", text: "Post details", description: "Show reposts, quotes and likes on a row of their own, as Twitter did.", icon: STATS, where: "settings" });
 	links.push({ href: "/account/labels", text: "Labels and checkmarks", description: "Hide parody labels, checkmarks or ads.", icon: MASK, where: "settings" });

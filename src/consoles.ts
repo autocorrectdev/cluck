@@ -12,7 +12,8 @@ import { sql } from "./db";
 import { economyDeep, economySummary, escrowPositions, escrowTotals, ledgerExplorer } from "./economy";
 import { canPostGiveaway, claimGiveaway, closeGiveaway, createGiveaway, giveawayLists, GiveawayError } from "./giveaways";
 import { acceptRequest, cancelAuction, createAuction, createRequest, decideAdminRequest, declineRequest, expireRequests, MarketError, placeBid, settleAuctions, withdrawRequest } from "./marketplace";
-import { accountFor, adjust, balanceOf, creditWallet, isMoneyAccount, MoneyError, payments, sendMoney } from "./money";
+import { betTransferStates } from "./league";
+import { accountFor, adjust, balanceOf, creditWallet, hasUnlimitedMoney, isMoneyAccount, MoneyError, payments, sendMoney } from "./money";
 import { moneyActions } from "./money-admin";
 import { businessActions } from "./business-admin";
 import { BizError, decideOrgHashflag, orgAudience, orgContent, orgHashflagState, orgImpersonation, orgOverview, orgProfile, saveOrgProfile, sendOrgSummary, submitOrgHashflag } from "./orgbiz";
@@ -330,11 +331,13 @@ export async function adsApi(req: Request, viewer: Viewer | null, action: string
 		billing: async () => {
 			const rows = await sql`select id::text from money_transfers where sender_id = ${viewer!.id}::bigint or recipient_id = ${viewer!.id}::bigint order by id desc limit 50`;
 			const found = await payments(rows.map((r: any) => r.id));
+			const betStates = await betTransferStates(rows.map((r: any) => r.id));
 			return {
 				balance: await balanceOf(viewer!.id),
 				history: rows.map((r: any) => found.get(r.id)).filter(Boolean).map((t: any) => ({
 					id: t.id, amount: t.amount, note: t.note, at: t.at, sent: t.sender.id === viewer!.id,
 					other: (t.sender.id === viewer!.id ? t.recipient : t.sender).screen_name,
+					bet: betStates.get(t.id) ?? null,
 				})),
 			};
 		},
@@ -357,11 +360,13 @@ export async function moneyApi(req: Request, viewer: Viewer | null, action: stri
 			if (!u) throw new MoneyError("There's no account here with that username.");
 			const rows = await sql`select id::text from money_transfers where sender_id = ${u.id}::bigint or recipient_id = ${u.id}::bigint order by id desc limit 50`;
 			const found = await payments(rows.map((r: any) => r.id));
+			const betStates = await betTransferStates(rows.map((r: any) => r.id));
 			return {
-				user: { id: u.id, screen_name: u.screen_name, name: u.name, unlimited: await isMoneyAccount(u.id), balance: await balanceOf(u.id) },
+				user: { id: u.id, screen_name: u.screen_name, name: u.name, unlimited: await hasUnlimitedMoney(u.id), balance: await balanceOf(u.id) },
 				history: rows.map((r: any) => found.get(r.id)).filter(Boolean).map((t: any) => ({
 					id: t.id, amount: t.amount, note: t.note, at: t.at, sent: t.sender.id === u.id,
 					other: (t.sender.id === u.id ? t.recipient : t.sender).screen_name,
+					bet: betStates.get(t.id) ?? null,
 				})),
 			};
 		},

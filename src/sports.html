@@ -279,6 +279,7 @@ function tabMatches(d) {
 		'<div class="grid2"><div class="field"><label>Side A (@handle, or two for doubles)</label><input id="m-a" placeholder="@dad"></div><div class="field"><label>Side B</label><input id="m-b" placeholder="@mom"></div></div>' +
 		'<div class="grid2"><div class="field"><label>Kind</label><select id="m-kind"><option value="singles">Singles</option><option value="doubles">Doubles (comma-separate pairs)</option></select></div><div class="field"><label>When (optional)</label><input id="m-when" type="datetime-local"></div></div>' +
 		'<div class="grid2"><div class="field"><label>Best of</label><select id="m-bo">' + [1, 3, 5, 7, 9].map((n) => "<option" + (n === d.sport.bestOf ? " selected" : "") + ">" + n + "</option>").join("") + '</select></div><div class="field"><label>Games to</label><select id="m-ptw">' + [11, 15, 21].map((n) => "<option" + (n === d.sport.pointsToWin ? " selected" : "") + ">" + n + "</option>").join("") + "</select></div></div>" +
+		'<div class="grid2"><div class="field"><label>Opening line — A % (optional)</label><input id="m-linea" type="number" min="0" max="100" placeholder="from the ladder"></div><div class="field"><label>Opening line — B %</label><input id="m-lineb" type="number" min="0" max="100" placeholder="adds to 100 with A"></div></div>' +
 		'<button class="btn primary" id="m-create">Create match</button></div>';
 	return h;
 }
@@ -402,6 +403,7 @@ function bindLeagueTab(tab, d) {
 			const body = kind === "doubles" ? { kind, aTeam: split(H("#m-a")), bTeam: split(H("#m-b")) } : { kind, a: H("#m-a"), b: H("#m-b") };
 			body.bestOf = Number($("#m-bo").value); body.pointsToWin = Number($("#m-ptw").value);
 			if (H("#m-when")) body.scheduledAt = new Date(H("#m-when")).toISOString();
+			if (H("#m-linea") || H("#m-lineb")) { body.lineA = Number(H("#m-linea")); body.lineB = Number(H("#m-lineb")); }
 			const out = await act(() => api("createMatch", withLid(body)), "Match created.");
 			if (out) location.assign("/sports/match/" + out.id);
 		};
@@ -516,6 +518,15 @@ async function renderMatch(id) {
 		'<div class="row" style="margin-top:10px"><span class="bigscore">' + m.live.a + " — " + m.live.b + '</span><button class="btn primary" id="sc-game">End game</button></div></div>';
 	if (d.canScore && (m.status === "scheduled" || m.status === "live")) h += '<div class="box"><h3 style="margin-top:0">Report the result</h3><div class="field"><label>Game scores, one per line, like 11-7</label><textarea id="rp-games" rows="3"></textarea></div><button class="btn" id="rp-go">Report result</button></div>';
 	h += "<h2>Betting</h2>" + poolsCards(d, m, canBet, joinNote);
+	// your position on this match's markets, with the live cash-out
+	// value per side (the league buys the whole position back)
+	const P = d.positions || {};
+	const posLine = (pos, title, labelOf, open, prefix) => (pos && pos.positions.length)
+		? pos.positions.map((p) => { const signed = (p.pnl >= 0 ? "+" : "") + usd(p.pnl); return '<div class="box"><b>' + esc(title) + '</b><div class="row" style="margin-top:6px"><span style="flex:1">' + esc(labelOf(p.side)) + " — staked " + usd(p.staked) + " at " + Math.round(p.entryPct) + "%" + (p.currentPct != null ? " · now " + p.currentPct + "%" : "") + '</span><span>' + signed + "</span>" + (open ? '<button class="btn" data-cashout="' + prefix + esc(p.side) + '">Cash Out, ' + signed + "</button>" : "") + "</div></div>"; }).join("")
+		: "";
+	h += posLine(P.winner, "Your position — match winner", (s) => (s === m.a.key ? m.a.label : m.b.label), d.pools.winner.open, "m|" + m.id + "|winner|");
+	for (const p of d.pools.props) h += posLine((P.props || {})[p.key], "Your position — " + p.label, (s) => s, p.open, "m|" + m.id + "|prop:" + p.key + "|");
+	for (const c of d.pools.customs) h += posLine((P.customs || {})[c.id], "Your position — " + c.question, (s) => (s === "a" ? c.labelA : c.labelB), c.open, "m|" + m.id + "|custom:" + c.id + "|");
 	if (d.myBets.length) h += '<p class="dim small">Your bets here: ' + d.myBets.map((b) => usd(b.amount) + " (" + b.status + (b.status === "won" ? ", paid " + usd(b.payout) : "") + ")").join(" · ") + "</p>";
 	if (d.prizes.length) h += "<h2>Prizes on this match</h2>" + d.prizes.map((p) => '<div class="box"><b>' + esc(p.name) + "</b>" + (p.amount ? " · " + usd(p.amount) : "") + (p.awardedAt ? ' <span class="dim small">awarded</span>' : "") + "</div>").join("");
 	h += "<h2>Conversation</h2>" + (d.thread.length ? d.thread.map((p) => '<div class="box"><b>@' + esc(p.screen_name) + '</b> <span class="dim small">' + when(p.created_at) + "</span><p>" + esc(p.text) + "</p></div>").join("") : '<p class="dim">No posts yet.</p>');
@@ -524,6 +535,14 @@ async function renderMatch(id) {
 	main.innerHTML = h;
 	bindMatch(d, m);
 	bindBets(main, () => renderMatch(id));
+	main.querySelectorAll("[data-cashout]").forEach((b) => b.onclick = async () => {
+		const parts = b.dataset.cashout.split("|");
+		try {
+			const out = await betApi("cashOut", { matchId: parts[1], marketKey: parts[2], side: parts[3] });
+			toast("Cashed out for " + usd(out.price) + " — the league holds the ticket now.");
+			renderMatch(id);
+		} catch (e) { toast(e.message, true); }
+	});
 	if (m.status === "live") setTimeout(() => renderMatch(id).catch(() => {}), 5000);
 }
 

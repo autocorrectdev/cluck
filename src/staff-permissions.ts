@@ -64,6 +64,7 @@ export const PERMISSIONS: Record<string, Permission> = {
 	account_badges: { group: "Accounts", label: "Give badges, labels and flags", role: "admin", actions: ["setBadge", "setTranslator", "setFlag", "setBadges", "setProfileLabel", "setOrgBadge"] },
 	staff_community_notes: { group: "Accounts", label: "Put community notes on posts, shown without ratings", role: "admin", actions: ["setPostNote"] },
 	notes_access: { group: "Accounts", label: "Give Community Notes writing access", role: "admin", actions: ["setNotesAccess"] },
+	unlimited_money: { group: "Accounts", label: "Give an account unlimited Equicoins (never balance-checked, never debited)", role: "admin", actions: ["setUnlimitedMoney"] },
 	delete_accounts: { group: "Accounts", label: "Delete accounts", role: "admin", actions: ["deleteUser"] },
 	orgs: { group: "Accounts", label: "Create organisations and manage their affiliates", role: "admin", actions: ["createOrg", "addAffiliate", "removeAffiliate", "setAllowAffiliates"] },
 	support_tickets: { group: "Accounts", label: "See and answer gold organisations' priority support tickets", role: "support", actions: ["supportTickets", "replySupportTicket", "closeSupportTicket"] },

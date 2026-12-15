@@ -2630,6 +2630,7 @@ async function renderUser(main, id) {
 				'<input id="impCode" inputmode="numeric" autocomplete="one-time-code" placeholder="Two-factor code" aria-label="Two-factor code" style="flex:1;min-width:120px"><button class="btn danger" id="impGo">Sign in as them</button></div>' : "") +
 		'<label class="row" style="margin-top:14px"><input type="checkbox" id="notes-access"' + (u.notes_writer ? " checked" : "") + (canHere("setNotesAccess") ? "" : " disabled") + '>Community Notes writing access</label>' +
 		'<label class="row" style="margin-top:8px"><input type="checkbox" id="never-sensitive"' + (u.never_sensitive ? " checked" : "") + (can("setNeverSensitive") ? "" : " disabled") + '>Never mark their posts as sensitive</label>' +
+		'<label class="row" style="margin-top:8px"><input type="checkbox" id="unlimited-money"' + (u.unlimited_money ? " checked" : "") + (can("setUnlimitedMoney") ? "" : " disabled") + '>Unlimited Equicoins — never balance-checked, never debited (sends, bets, gifts, league pot seeds)</label>' +
 		(canHere("admin") ? '<div class="field" style="margin-top:14px"><label>Staff role</label><select id="role"><option value="">none</option>' + ["support", "moderator", "admin", "league"].map((r) => '<option value="' + r + '"' + (u.role === r ? " selected" : "") + ">" + (r === "league" ? "League" : r) + "</option>").join("") + '</select><p class="dim small">League runs the league (the Sports and Betting tabs) and nothing else — no panel, no staff powers.</p></div>' : "") +
 		(can("deleteUser") && !self ? '<div class="field" style="margin-top:14px"><label>Delete account (type @' + esc(u.screen_name) + ' to confirm)</label><div class="row"><input id="confirm" placeholder="' + esc(u.screen_name) + '"><button class="btn danger" id="delete">Delete forever</button></div></div>' : "") +
 		"</div>" +
@@ -2788,6 +2789,7 @@ async function renderUser(main, id) {
 	if ($("#role")) $("#role").onchange = () => act(() => api("setRole", { id, role: $("#role").value }), "Role set").then(again);
 	if (can("setNeverSensitive")) $("#never-sensitive").onchange = () => act(() => api("setNeverSensitive", { id, enabled: $("#never-sensitive").checked }), "Sensitive marking updated").then(again);
 	if (canHere("setNotesAccess")) $("#notes-access").onchange = () => act(() => api("setNotesAccess", { id, enabled: $("#notes-access").checked }), "Notes access updated").then(again);
+	if (can("setUnlimitedMoney")) $("#unlimited-money").onchange = () => act(() => api("setUnlimitedMoney", { id, enabled: $("#unlimited-money").checked }), "Unlimited Equicoins updated").then(again);
 	if ($("#delete")) $("#delete").onclick = () => act(async () => { await api("deleteUser", { id, confirm: $("#confirm").value }); go("users"); }, "Account deleted");
 	if ($("#addaff")) $("#addaff").onclick = () => act(() => api("addAffiliate", { orgId: id, screen_name: $("#aff").value }), "Affiliate added").then(again);
 	const setBadges = (list) => act(() => api("setBadges", { id, badgeIds: list }), "Badges saved").then(again);

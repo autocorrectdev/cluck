@@ -5,7 +5,7 @@
 import { AdminError, type Action, audit, guard, idOf } from "./admin";
 import { sql } from "./db";
 import { newId } from "./ids";
-import { MoneyError, accountFor, adjust, formatCents, networkEconomy, parseAmount, unannouncePayment } from "./money";
+import { MoneyError, accountFor, adjust, escrowAccountId, formatCents, networkEconomy, parseAmount, unannouncePayment } from "./money";
 import { feature, setSetting, settings } from "./settings";
 import { economySummary, moneyAccountId } from "./economy";
 import { allows } from "./staff-permissions";
@@ -39,10 +39,13 @@ export const moneyActions: Record<string, Action> = {
 					(select coalesce(sum(cents), 0)::bigint from money_like_rewards) as likes_paid,
 					(select count(*)::int from money_requests where status = 'open') as open_requests,
 					(select count(*)::int from money_merchants) as merchants`;
-			// the money account is not ranked: its balance is infinite
+			// the money account is not ranked: its balance is infinite.
+			// Neither is the league escrow account: its balance is
+			// every live bet's stake in transit, not wealth.
 			const moneyId = await moneyAccountId();
+			const escrowId = await escrowAccountId();
 			const top = await sql`select u.screen_name, u.name, u.avatar_url, u.verified_type, w.balance_cents::bigint as balance from money_wallets w join users u on u.id = w.user_id
-				${moneyId ? sql`where w.user_id <> ${moneyId}::bigint` : sql``}
+				${moneyId || escrowId ? sql`where ${moneyId ? sql`w.user_id <> ${moneyId}::bigint` : sql`true`} ${escrowId ? sql`and w.user_id <> ${escrowId}::bigint` : sql``}` : sql``}
 				order by w.balance_cents desc, u.id limit 15`;
 			const recent = await sql`select t.id::text, t.amount_cents::bigint as amount, t.note, t.created_at, t.reversed_at, s.screen_name as sender, r.screen_name as recipient
 				from money_transfers t join users s on s.id = t.sender_id join users r on r.id = t.recipient_id

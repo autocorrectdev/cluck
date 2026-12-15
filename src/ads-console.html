@@ -152,7 +152,7 @@ const views = {
 	async billing(main) {
 		const d = await api("billing");
 		main.innerHTML = "<h1>Billing</h1>" + '<div class="cards"><div class="card"><span class="dim small">Equicoin balance</span><span class="v">' + usd(d.balance) + "</span></div></div><h2>Recent money activity</h2>" +
-			(d.history.length ? '<table class="table"><tr><th>When</th><th></th><th>With</th><th>Amount</th><th>Note</th></tr>' + d.history.map((t) => "<tr><td>" + when(t.at) + "</td><td>" + (t.sent ? "sent" : "received") + "</td><td>@" + esc(t.other) + "</td><td>" + usd(t.amount) + "</td><td>" + esc(t.note || "") + "</td></tr>").join("") + "</table>" : '<p class="dim">No payments yet.</p>');
+			(d.history.length ? '<table class="table"><tr><th>When</th><th></th><th>With</th><th>Amount</th><th>Note</th></tr>' + d.history.map((t) => "<tr><td>" + when(t.at) + "</td><td>" + (t.sent ? "sent" : "received") + "</td><td>@" + esc(t.other) + "</td><td>" + usd(t.amount) + "</td><td>" + esc(t.note || "") + (t.bet ? ' <span class="pill">' + esc(({ bet: "bet", payout: "payout", refund: "refund", seed: "league seed", seedback: "seed returned", cashout: "cash out" })[t.bet.kind] || "bet") + (t.bet.kind === "bet" ? " · " + (t.bet.state === "open" ? "HOLD" : t.bet.state) : "") + "</span>" : "") + "</td></tr>").join("") + "</table>" : '<p class="dim">No payments yet.</p>');
 	},
 };
 

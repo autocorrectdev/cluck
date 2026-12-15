@@ -289,6 +289,17 @@ const ACTIONS: Record<string, Action> = {
 		await audit(a, "set_never_sensitive", id, { enabled: b.enabled });
 		return {};
 	} },
+	// an endless Equicoins purse (money.ts hasUnlimitedMoney): the
+	// account is never balance-checked and never debited — sends,
+	// bets, gifts and league pot seeds mint the coins instead
+	setUnlimitedMoney: { role: "admin", run: async (a, b) => {
+		const id = idOf(b.id);
+		await guard(a, id, true);
+		if (typeof b.enabled !== "boolean") throw new AdminError("Provide a boolean setting.");
+		await sql`update users set unlimited_money = ${b.enabled} where id = ${id}::bigint`;
+		await audit(a, "set_unlimited_money", id, { enabled: b.enabled });
+		return {};
+	} },
 	platforms: { role: "admin", run: async () => ({ platforms: await sql`select id::text, label, revoked, created_at from client_platforms order by id desc` }) },
 	createPlatform: { role: "admin", run: async (a, b) => {
 		const label = typeof b.label === "string" ? b.label.trim() : "";
@@ -452,7 +463,7 @@ const ACTIONS: Record<string, Action> = {
 		role: "support",
 		run: async (a, b) => {
 			const id = idOf(b.id);
-			const [u] = await sql`select ${userListCols}, ${allows(a.role, "invites") ? sql`u.invite_code` : sql`null::text as invite_code`}, u.bio, u.location, u.website, u.banner_url, u.based_in_override, u.country, u.signup_country, u.count_overrides, u.decor, u.notes_writer, u.never_sensitive, u.shadow_banned, u.reports_blocked, u.org_badge_id::text, u.status_until, u.parody_label, u.label_id::text, u.instance, u.preferences->>'web_client' as web_client,
+			const [u] = await sql`select ${userListCols}, ${allows(a.role, "invites") ? sql`u.invite_code` : sql`null::text as invite_code`}, u.bio, u.location, u.website, u.banner_url, u.based_in_override, u.country, u.signup_country, u.count_overrides, u.decor, u.notes_writer, u.never_sensitive, u.unlimited_money, u.shadow_banned, u.reports_blocked, u.org_badge_id::text, u.status_until, u.parody_label, u.label_id::text, u.instance, u.preferences->>'web_client' as web_client,
 				(select coalesce(json_agg(ub.badge_id::text order by ub.position), '[]') from user_badges ub where ub.user_id = u.id) as badge_ids,
 				(select count(*)::int from sessions s where s.user_id = u.id) as sessions,
 				(select count(*)::int from api_tokens t where t.user_id = u.id) as api_tokens,

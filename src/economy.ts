@@ -11,7 +11,7 @@
 // both gaps are noted in BUILD-REPORT.md rather than papered over.
 
 import { sql } from "./db";
-import { feedAccount } from "./money";
+import { escrowAccountId, feedAccount } from "./money";
 
 export async function moneyAccountId(): Promise<string | null> {
 	return (await feedAccount())?.id ?? null;
@@ -60,10 +60,13 @@ export async function economySummary() {
 		const [r] = await sql`select count(*)::int as c, coalesce(sum(amount_cents), 0)::bigint as v from money_transfers where reversed_at is null and created_at > now() - make_interval(days => ${days})`;
 		return { count: n(r.c), sum: n(r.v) };
 	};
+	// the escrow account is not ranked either: its balance is every
+	// live bet's stake in transit, not an account's wealth
+	const escrowId = await escrowAccountId();
 	const top = await sql`select u.screen_name, u.name, w.balance_cents::bigint as balance from money_wallets w join users u on u.id = w.user_id
-		${moneyId ? sql`where w.user_id <> ${moneyId}::bigint` : sql``} order by w.balance_cents desc, u.id limit 15`;
+		${moneyId || escrowId ? sql`where ${moneyId ? sql`w.user_id <> ${moneyId}::bigint` : sql`true`} ${escrowId ? sql`and w.user_id <> ${escrowId}::bigint` : sql``}` : sql``} order by w.balance_cents desc, u.id limit 15`;
 	const earners = moneyId || true ? await sql`select u.screen_name, u.name, coalesce(sum(t.amount_cents), 0)::bigint as v from money_transfers t join users u on u.id = t.recipient_id
-		where t.reversed_at is null and t.created_at > now() - interval '30 days' ${moneyId ? sql`and t.recipient_id <> ${moneyId}::bigint` : sql``}
+		where t.reversed_at is null and t.created_at > now() - interval '30 days' ${moneyId ? sql`and t.recipient_id <> ${moneyId}::bigint` : sql``} ${escrowId ? sql`and t.recipient_id <> ${escrowId}::bigint` : sql``}
 		group by u.id order by v desc limit 10` : [];
 	const largest = await sql`select t.id::text, t.amount_cents::bigint as amount, t.note, t.created_at, s.screen_name as sender, r.screen_name as recipient
 		from money_transfers t join users s on s.id = t.sender_id join users r on r.id = t.recipient_id

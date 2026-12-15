@@ -12,7 +12,7 @@ const bet = (side: string, amount_cents: number, status = "open") => ({ side, am
 
 describe("the empty pool", () => {
 	test("has the poolSummary shape with nothing in it", () => {
-		expect(emptyPool()).toEqual({ total: 0, seeded: false, per: [] });
+		expect(emptyPool()).toEqual({ total: 0, houseCents: 0, seeded: false, per: [] });
 		expect(poolSummary([], [])).toEqual(emptyPool());
 	});
 	test("an event with outcomes but no bets gets a per-side zero pool", () => {
@@ -45,7 +45,7 @@ describe("ensurePool on event-shaped payloads", () => {
 	test("a setup-state event (no pool yet) gains a well-formed one", () => {
 		const ev: any = { id: "5", status: "setup", outcomes: [{ key: "yes", label: "Yes" }, { key: "no", label: "No" }] };
 		const out = ensurePool(ev);
-		expect(out.pool).toEqual({ total: 0, seeded: false, per: [] });
+		expect(out.pool).toEqual({ total: 0, houseCents: 0, seeded: false, per: [] });
 		expect(Array.isArray(out.pool.per)).toBe(true);
 	});
 	test("an event that already carries a pool keeps it untouched", () => {
@@ -62,8 +62,8 @@ describe("ensurePools on match payloads", () => {
 		expect(out.winner.per).toEqual([]);
 		expect(out.winner.total).toBe(0);
 		expect(out.winner.open).toBe(true); // the market's own fields survive
-		expect(out.props[0].pool).toEqual({ total: 0, seeded: false, per: [] });
-		expect(out.customs[0].pool).toEqual({ total: 0, seeded: false, per: [] });
+		expect(out.props[0].pool).toEqual({ total: 0, houseCents: 0, seeded: false, per: [] });
+		expect(out.customs[0].pool).toEqual({ total: 0, houseCents: 0, seeded: false, per: [] });
 	});
 	test("a match with real pools keeps every number", () => {
 		const winner = { ...poolSummary([bet("7", 300), bet("9", 100)], ["7", "9"]), open: true };

@@ -23,6 +23,7 @@ import {
 	economy,
 	face,
 	formatCents,
+	hasUnlimitedMoney,
 	isMoneyAccount,
 	merchantOf,
 	parseAmount,
@@ -39,6 +40,7 @@ import {
 	shortCents,
 	NOTE_MAX,
 } from "./money";
+import { betTransferStates } from "./league";
 import { hit } from "./ratelimit";
 import { staffGate } from "./staff-access";
 import { feature, settings } from "./settings";
@@ -250,6 +252,12 @@ async function activity(userId: string) {
 			from money_like_rewards where author_id = ${userId}::bigint group by 1 order by 1 desc limit 30`,
 	]);
 	const found = await payments(rows.map((r: any) => r.id));
+	// league transfers (bets, payouts, seeds, cash-outs) carry their
+	// live state from the bet/seed rows themselves, so a stake reads
+	// as a HOLD while its market is unsettled and takes its final
+	// state here the moment the market resolves — the entries only
+	// annotate the one movement into or out of escrow, never a second
+	const betStates = await betTransferStates(rows.map((r: any) => r.id));
 	const items: { at: Date; html: string }[] = [];
 	for (const r of rows) {
 		const t = found.get(r.id);
@@ -257,9 +265,21 @@ async function activity(userId: string) {
 		const sent = t.sender.id === userId;
 		const other = sent ? t.recipient : t.sender;
 		const what = t.reversed ? "Reversed" : t.status === "pending" ? "Sending…" : t.status === "failed" ? "Transfer failed · refunded" : sent ? (other.merchant ? "Purchase" : "Sent") : "Received";
+		const bs = betStates.get(t.id);
+		let betLabel = "";
+		if (bs?.kind === "bet")
+			betLabel = bs.state === "open" ? "Hold" : bs.state === "won" ? "Bet won" : bs.state === "lost" ? "Bet lost" : bs.state === "refunded" ? "Bet refunded" : "Cashed out";
+		else if (bs?.kind === "payout") betLabel = "Payout";
+		else if (bs?.kind === "refund") betLabel = "Refund";
+		else if (bs?.kind === "seed") betLabel = bs.state === "active" ? "League seed · in the pot" : bs.state === "paid" ? "League seed · paid out" : "League seed · returned";
+		else if (bs?.kind === "seedback") betLabel = "League seed returned";
+		else if (bs?.kind === "cashout" && bs.stake != null) {
+			const diff = t.amount - bs.stake;
+			betLabel = `Cash out · ${diff >= 0 ? "+" : "−"}${shortCents(Math.abs(diff))} vs stake`;
+		}
 		items.push({
 			at: t.at,
-			html: `<a class="tx" href="/account/money/p/${t.id}">${face(other)}<div>${who(other)}<div class="sub">${t.reversed ? "Reversed" : t.note ? esc(t.note) : what} · ${date(t.at)}</div></div>
+			html: `<a class="tx" href="/account/money/p/${t.id}">${face(other)}<div>${who(other)}<div class="sub">${t.reversed ? "Reversed" : betLabel ? `${betLabel} · ${esc(t.note)}` : t.note ? esc(t.note) : what} · ${date(t.at)}</div></div>
 <div class="amt${sent || t.reversed ? "" : " in"}"${t.reversed ? ' style="text-decoration:line-through;color:var(--muted)"' : ""}>${sent ? "−" : "+"}${shortCents(t.amount)}</div></a>`,
 		});
 	}
@@ -291,7 +311,7 @@ async function waiting(userId: string) {
 }
 
 async function home(req: Request, viewer: Viewer, status = 200, notice = "", error = "") {
-	const [balance, items, asks, unlimited] = await Promise.all([balanceOf(viewer.id), activity(viewer.id), waiting(viewer.id), isMoneyAccount(viewer.id)]);
+	const [balance, items, asks, unlimited] = await Promise.all([balanceOf(viewer.id), activity(viewer.id), waiting(viewer.id), hasUnlimitedMoney(viewer.id)]);
 	let month = "";
 	const list = items.length
 		? items
@@ -371,7 +391,7 @@ async function sendView(req: Request, viewer: Viewer, status = 200, form: { to?:
 	const q = /^\d{1,19}$/.test(requestId) ? (await requests([requestId], viewer.id)).get(requestId) : undefined;
 	if (q && (q.status !== "open" || q.requester.id === viewer.id || (q.payer && q.payer.id !== viewer.id)))
 		return page(req, viewer, "Pay", `<p class="empty">This request isn't open to you any more.</p>`, 410);
-	const [balance, picks, unlimited] = await Promise.all([balanceOf(viewer.id), q ? Promise.resolve([]) : quickPicks(viewer.id), isMoneyAccount(viewer.id)]);
+	const [balance, picks, unlimited] = await Promise.all([balanceOf(viewer.id), q ? Promise.resolve([]) : quickPicks(viewer.id), hasUnlimitedMoney(viewer.id)]);
 	const to = q ? `@${q.requester.screen_name}` : (form.to ?? url.searchParams.get("to") ?? "");
 	const amount = q?.amount ? (q.amount / 100).toFixed(2).replace(/\.00$/, "") : (form.amount ?? url.searchParams.get("amount") ?? "");
 	const note = form.note ?? q?.note ?? "";

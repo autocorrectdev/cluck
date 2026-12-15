@@ -156,9 +156,14 @@ export type PoolOutcome = { payout: number; status: "won" | "lost" | "refunded" 
 // remainders (ties: larger stake first, then the earlier bet), so the pool
 // always pays out exactly. If nobody backed the winner — or there are no
 // bets at all — every stake is refunded instead.
-export function poolPayouts(bets: PoolBet[], winSide: string): Map<string, PoolOutcome> {
+// bonus is league seed money in the pot (league_market_seeds): a house
+// contribution with no side. It enlarges what the winning side splits —
+// winners share stakes + bonus pro-rata by the same rule, losers' stakes
+// untouched — and when nobody backed the winner it is NOT distributed
+// (stakes refund as usual; the caller returns the seed to its account).
+export function poolPayouts(bets: PoolBet[], winSide: string, bonus = 0): Map<string, PoolOutcome> {
 	const out = new Map<string, PoolOutcome>();
-	const total = bets.reduce((s, b) => s + b.amount, 0);
+	const total = bets.reduce((s, b) => s + b.amount, 0) + bonus;
 	const winners = bets.filter((b) => b.side === winSide);
 	const winStake = winners.reduce((s, b) => s + b.amount, 0);
 	if (!bets.length) return out;
@@ -599,6 +604,23 @@ export function seedPercents(posA: number, posB: number, field: number): number[
 	return impliedPercents([sA, sB])!;
 }
 
+// A commissioner-set opening line: two whole percentages, each 0–100,
+// summing to exactly 100 (0 and 100 are allowed — a walkover line).
+// Anything else is not a line; the caller refuses it.
+export function cleanLine(a: unknown, b: unknown): { a: number; b: number } | null {
+	if (a == null || b == null || a === "" || b === "") return null;
+	const x = typeof a === "number" ? a : Number(a);
+	const y = typeof b === "number" ? b : Number(b);
+	if (!Number.isInteger(x) || !Number.isInteger(y)) return null;
+	if (x < 0 || x > 100 || y < 0 || y > 100) return null;
+	if (x + y !== 100) return null;
+	return { a: x, b: y };
+}
+
+// Decimal odds a percentage of the line implies: 100 over the percent.
+// A 0% side has no odds (it can never pay), like an unstaked pool side.
+export const lineOdds = (pct: number): number | null => (pct > 0 ? 100 / pct : null);
+
 // ------------------------------------------------------- custom events
 
 // An outcome's key, from its label: the label slugified, made unique
@@ -621,6 +643,32 @@ export function outcomeKey(label: string, taken: ReadonlySet<string>): string {
 // shift a share by a cent or two.
 export const estimatePayout = (poolTotal: number, sideTotal: number, stake: number): number =>
 	stake > 0 ? Math.floor(((poolTotal + stake) * stake) / (sideTotal + stake)) : 0;
+
+// A position's blended entry: the stake-weighted implied percentage
+// across its bets, each bet's entry being the % its side showed at the
+// moment it was placed (recorded on the bet row). Bets placed before
+// entries were recorded fall back to the given percentage.
+export function blendedEntryPct(bets: { amount: number; entryPct: number | null }[], fallback: number): number {
+	let stake = 0, weighted = 0;
+	for (const b of bets) {
+		stake += b.amount;
+		weighted += b.amount * (b.entryPct ?? fallback);
+	}
+	return stake > 0 ? weighted / stake : fallback;
+}
+
+// The cash-out price of a whole position, the league buying the
+// ticket: pure parimutuel expected value always equals the stake, so
+// the price follows the line instead — stake scaled by how far the
+// side's implied percentage has moved since entry (current ÷ blended
+// entry). Capped at what the position would pay if its side won right
+// now (stake × the side's current odds), floored at 0, whole cents.
+export function cashOutPrice(stake: number, entryPct: number, currentPct: number, currentOdds: number | null): number {
+	if (!(stake > 0) || !(entryPct > 0) || !(currentPct > 0)) return 0;
+	const raw = (stake * currentPct) / entryPct;
+	const cap = currentOdds != null && currentOdds > 0 ? stake * currentOdds : raw;
+	return Math.max(0, Math.floor(Math.min(raw, cap)));
+}
 
 // Line colours for the event chart, in outcome order.
 export const EVENT_CHART_COLORS = ["#f2385f", "#ffa53d", "#2fbf71", "#1d9bf0", "#a259ff", "#e2b719", "#ff7ab8", "#4dd0e1"];

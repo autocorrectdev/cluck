@@ -2598,3 +2598,58 @@ create index if not exists league_event_snapshots_event_idx on league_event_snap
 alter table league_bets add column if not exists event_id bigint references league_events (id) on delete cascade;
 alter table league_bets alter column match_id drop not null;
 create index if not exists league_bets_event_idx on league_bets (event_id) where event_id is not null;
+
+-- league pots (Dec 14): a commissioner-set opening line on a match, the
+-- league seeding market pots, unlimited-money accounts, and a void
+-- timestamp on custom events.
+-- the opening line a commissioner typed in for a match's winner market:
+-- two whole percentages (line_a for side A, line_b for side B, summing
+-- to 100). Null both = the ladder-derived line, as before.
+alter table league_matches add column if not exists line_a int;
+alter table league_matches add column if not exists line_b int;
+-- an account with an endless purse (money.ts hasUnlimitedMoney): never
+-- balance-checked, never debited — the @money rule, granted per account
+-- from the admin console. @DFPP, the family league's operating account,
+-- ships flagged; the schema_steps guard makes the grant one-time, so an
+-- admin toggling it off later is never undone by a restart.
+alter table users add column if not exists unlimited_money boolean not null default false;
+do $$ begin
+	if not exists (select 1 from schema_steps where name = 'dfpp_unlimited_money') then
+		update users set unlimited_money = true where screen_name = 'DFPP' and instance is null;
+		insert into schema_steps (name) values ('dfpp_unlimited_money');
+	end if;
+end $$;
+-- league money in a market's pot: a house contribution with no side,
+-- put in by a commissioner from their own account. On settlement the
+-- winners split it with the rest of the pool; if the winning side has
+-- no backers — or the market is voided — it goes back to the account
+-- that seeded it. market_key is the league-math key for a match market
+-- ("winner", "prop:<key>", "custom:<id>"); an event's one pool is "event".
+create table if not exists league_market_seeds (
+	id bigint primary key,
+	league_id bigint not null references leagues (id) on delete cascade,
+	match_id bigint references league_matches (id) on delete cascade,
+	event_id bigint references league_events (id) on delete cascade,
+	market_key text not null,
+	seeded_by bigint not null references users (id) on delete cascade,
+	amount_cents bigint not null check (amount_cents > 0),
+	status text not null default 'active' check (status in ('active', 'paid', 'returned')),
+	created_at timestamptz not null default now(),
+	resolved_at timestamptz
+);
+create index if not exists league_market_seeds_match_idx on league_market_seeds (match_id, market_key) where status = 'active';
+create index if not exists league_market_seeds_event_idx on league_market_seeds (event_id) where status = 'active';
+-- when a custom event was voided: voided events stay on the market
+-- lists for an hour after this moment, then drop off them (read-time
+-- filter in league.ts; settled events are never filtered)
+alter table league_events add column if not exists voided_at timestamptz;
+-- cashing out (the league buys the ticket): a bet records the implied
+-- percentage of its side at the moment it was placed — the entry the
+-- cash-out price is measured against — and, once cashed out, who it
+-- was bought from, for how much (the position's whole price is spread
+-- over its bets pro-rata) and when. bettor_id then names the house
+-- account, so settlement and voids pay the current owner untouched.
+alter table league_bets add column if not exists entry_pct numeric;
+alter table league_bets add column if not exists cashed_out_from bigint references users (id) on delete set null;
+alter table league_bets add column if not exists cash_out_cents bigint;
+alter table league_bets add column if not exists cashed_out_at timestamptz;
