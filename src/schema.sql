@@ -2535,3 +2535,45 @@ create table if not exists league_operators (
 insert into league_operators (league_id, user_id)
 	select 1, id from users where screen_name = 'DFPP' and instance is null
 	on conflict do nothing;
+
+-- custom events (league.ts): a free-standing question a league takes
+-- bets on — no match, no standings. An event is created in 'setup'
+-- (outcomes are loaded in, no betting), opened by hand when ready,
+-- closed by hand, then settled on a chosen outcome or voided with
+-- full refunds. Outcomes can be added any time before settlement; a
+-- late outcome starts with an empty pool. Bets ride league_bets with
+-- event_id set and match_id null; side holds the outcome key.
+-- Snapshots record each outcome's implied percentage when betting
+-- opens, on every bet, and when an outcome is added, for the market
+-- view's history chart.
+create table if not exists league_events (
+	id bigint primary key,
+	league_id bigint not null references leagues (id) on delete cascade,
+	creator_id bigint not null references users (id) on delete cascade,
+	question text not null,
+	status text not null default 'setup' check (status in ('setup', 'open', 'closed', 'settled', 'void')),
+	winner_outcome text,
+	created_at timestamptz not null default now(),
+	opened_at timestamptz,
+	settled_at timestamptz
+);
+create table if not exists league_event_outcomes (
+	event_id bigint not null references league_events (id) on delete cascade,
+	key text not null,
+	label text not null,
+	position int not null,
+	created_at timestamptz not null default now(),
+	primary key (event_id, key)
+);
+create table if not exists league_event_snapshots (
+	id bigint primary key,
+	event_id bigint not null references league_events (id) on delete cascade,
+	total_cents bigint not null,
+	pcts jsonb not null,
+	created_at timestamptz not null default now()
+);
+create index if not exists league_events_league_idx on league_events (league_id, id);
+create index if not exists league_event_snapshots_event_idx on league_event_snapshots (event_id, id);
+alter table league_bets add column if not exists event_id bigint references league_events (id) on delete cascade;
+alter table league_bets alter column match_id drop not null;
+create index if not exists league_bets_event_idx on league_bets (event_id) where event_id is not null;

@@ -599,6 +599,89 @@ export function seedPercents(posA: number, posB: number, field: number): number[
 	return impliedPercents([sA, sB])!;
 }
 
+// ------------------------------------------------------- custom events
+
+// An outcome's key, from its label: the label slugified, made unique
+// against the keys the event already has. Outcomes are added over an
+// event's life, so the key — never the label — is what bets name.
+export function outcomeKey(label: string, taken: ReadonlySet<string>): string {
+	const base = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/g, "") || "outcome";
+	if (!taken.has(base)) return base;
+	for (let n = 2; ; n++) {
+		const key = `${base.slice(0, 36)}-${n}`;
+		if (!taken.has(key)) return key;
+	}
+}
+
+// What a new bet pays if its side wins, estimated before it lands: the
+// bet joins the pool, then takes its proportional share of the whole —
+// the split poolPayouts performs at settlement, with the new stake
+// counted in both the pool and its side. An estimate: the pool keeps
+// moving until betting closes, and settlement's remainder cents can
+// shift a share by a cent or two.
+export const estimatePayout = (poolTotal: number, sideTotal: number, stake: number): number =>
+	stake > 0 ? Math.floor(((poolTotal + stake) * stake) / (sideTotal + stake)) : 0;
+
+// Line colours for the event chart, in outcome order.
+export const EVENT_CHART_COLORS = ["#f2385f", "#ffa53d", "#2fbf71", "#1d9bf0", "#a259ff", "#e2b719", "#ff7ab8", "#4dd0e1"];
+
+const svgEsc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+// The market view's history chart, Kalshi-style: one coloured line per
+// outcome tracking its implied percentage across the recorded
+// snapshots, on the dark panel with a percentage axis. Rendered here,
+// server-side, as inline SVG — no chart library. A null percentage (the
+// pool was empty, or the outcome didn't exist yet) breaks the line
+// rather than inventing a value. The y range hugs the data (padded to
+// whole tens, at least 20 points tall) so a 64/36 race reads like one.
+export function eventChartSvg(snapshots: { at: string; pcts: Record<string, number | null> }[], outcomes: { key: string; label: string }[], opts?: { spark?: boolean }): string {
+	const spark = !!opts?.spark;
+	const W = 640, H = spark ? 64 : 210, L = spark ? 2 : 8, R = spark ? 2 : 40, T = spark ? 4 : 10, B = spark ? 4 : 22;
+	const iw = W - L - R, ih = H - T - B;
+	const vals: number[] = [];
+	for (const s of snapshots) for (const o of outcomes) { const v = s.pcts[o.key]; if (v != null) vals.push(v); }
+	if (!snapshots.length || !outcomes.length || !vals.length)
+		return spark
+			? `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="No betting history yet" style="display:block"></svg>`
+			: `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="No betting history yet" style="display:block"><text x="${W / 2}" y="${H / 2}" fill="#71767b" font-size="13" text-anchor="middle">No line yet — the first bet draws it.</text></svg>`;
+	let lo = Math.max(0, Math.floor((Math.min(...vals) - 5) / 10) * 10);
+	let hi = Math.min(100, Math.ceil((Math.max(...vals) + 5) / 10) * 10);
+	if (hi - lo < 20) { lo = Math.max(0, lo - 10); hi = Math.min(100, hi + 10); }
+	if (hi <= lo) { lo = 0; hi = 100; }
+	const times = snapshots.map((s) => new Date(s.at).getTime());
+	const t0 = times[0]!, t1 = times[times.length - 1]!;
+	const x = (i: number) => L + (times.length === 1 || t1 === t0 ? iw / 2 : ((times[i]! - t0) / (t1 - t0)) * iw);
+	const y = (v: number) => T + ih - ((v - lo) / (hi - lo)) * ih;
+	let g = "";
+	if (!spark) {
+		for (const gv of [lo, Math.round((lo + hi) / 2), hi]) {
+			const gy = y(gv);
+			g += `<line x1="${L}" y1="${gy.toFixed(1)}" x2="${L + iw}" y2="${gy.toFixed(1)}" stroke="#2f3336" stroke-dasharray="2 4"/><text x="${L + iw + 6}" y="${(gy + 4).toFixed(1)}" fill="#71767b" font-size="11">${gv}%</text>`;
+		}
+		const fmtDay = (t: number) => new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+		g += `<text x="${L}" y="${H - 6}" fill="#71767b" font-size="11">${fmtDay(t0)}</text>`;
+		if (t1 !== t0) g += `<text x="${L + iw}" y="${H - 6}" fill="#71767b" font-size="11" text-anchor="end">${fmtDay(t1)}</text>`;
+	}
+	outcomes.forEach((o, oi) => {
+		const color = EVENT_CHART_COLORS[oi % EVENT_CHART_COLORS.length]!;
+		let run: string[] = [];
+		const flush = () => { if (run.length === 1) g += `<circle cx="${run[0]!.split(",")[0]}" cy="${run[0]!.split(",")[1]}" r="2.5" fill="${color}"/>`; else if (run.length > 1) g += `<polyline points="${run.join(" ")}" fill="none" stroke="${color}" stroke-width="2"/>`; run = []; };
+		snapshots.forEach((s, i) => {
+			const v = s.pcts[o.key];
+			if (v == null) { flush(); return; }
+			run.push(`${x(i).toFixed(1)},${y(v).toFixed(1)}`);
+		});
+		flush();
+		const last = [...snapshots].reverse().find((s) => s.pcts[o.key] != null);
+		if (last) {
+			const li = snapshots.lastIndexOf(last);
+			g += `<circle cx="${x(li).toFixed(1)}" cy="${y(last.pcts[o.key]!).toFixed(1)}" r="3" fill="${color}"/>`;
+		}
+		g += `<title>${svgEsc(o.label)}</title>`;
+	});
+	return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Implied percentage history" style="display:block">${g}</svg>`;
+}
+
 // ------------------------------------------------------ award pictures
 
 // An award definition's uploaded picture lives at this URL (league.ts

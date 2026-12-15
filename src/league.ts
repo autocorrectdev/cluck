@@ -37,8 +37,8 @@ import type { Viewer } from "./auth";
 import { sql } from "./db";
 import { newId } from "./ids";
 import {
-	awardImagePath, bettingOpenFor, bracketPlan, BUILTIN_VOTE_DEFS, canGiveAward, canViewLeague, commissionerRole, computeStandings, customBetAuto, defaultLeagueName, doublesPartners,
-	gameWinner, headToHead, impliedPercents, isHexColor, isLeagueCommissioner, marketKeyOf, matchWinnerSide, nemesisOf, nextSlot, playerColor, playerStats, poolOdds, poolPayouts, PROPS, propDef, refundOutcomes,
+	awardImagePath, bettingOpenFor, bracketPlan, BUILTIN_VOTE_DEFS, canGiveAward, canViewLeague, commissionerRole, computeStandings, customBetAuto, defaultLeagueName, doublesPartners, eventChartSvg,
+	gameWinner, headToHead, impliedPercents, isHexColor, isLeagueCommissioner, marketKeyOf, matchWinnerSide, nemesisOf, nextSlot, outcomeKey, playerColor, playerStats, poolOdds, poolPayouts, PROPS, propDef, refundOutcomes,
 	replayLadder, resolveAccess, seedOdds, seedPercents, slugVoteKey, sportInfo, splitEvenly, startScore, teamKey, teamMembers, validateGames, woodenSpoon, type SportInfo,
 	type Access, type GameScore, type ResultRow, type Side,
 } from "./league-math";
@@ -612,19 +612,23 @@ export async function stripData(leagueId: string, rosterById: Map<string, any>) 
 // checks); members always see their own bets elsewhere regardless.
 export async function biggestBetsFor(leagueId: string, rosterById: Map<string, any>) {
 	const rows = (await sql`select b.id::text as id, b.side, b.prop_key, b.custom_bet_id::text as custom_bet_id, b.amount_cents, b.status, b.match_id::text as match_id,
-			u.screen_name as bettor, c.question as custom_question
-		from league_bets b join league_matches m on m.id = b.match_id join users u on u.id = b.bettor_id
+			u.screen_name as bettor, c.question as custom_question, e.question as event_question, e.id::text as event_id, eo.label as event_outcome_label
+		from league_bets b
+		left join league_matches m on m.id = b.match_id
+		left join league_events e on e.id = b.event_id
+		left join league_event_outcomes eo on eo.event_id = b.event_id and eo.key = b.side
+		join users u on u.id = b.bettor_id
 		left join league_custom_bets c on c.id = b.custom_bet_id
-		where m.league_id = ${leagueId}::bigint order by b.amount_cents desc limit 10`) as any[];
-	const matches = rows.length ? (await sql`select * from league_matches where id = any(${sql.array([...new Set(rows.map((r) => r.match_id))], "INT8")})`) as any[] : [];
+		where coalesce(m.league_id, e.league_id) = ${leagueId}::bigint order by b.amount_cents desc limit 10`) as any[];
+	const matches = rows.length ? (await sql`select * from league_matches where id = any(${sql.array([...new Set(rows.map((r) => r.match_id).filter(Boolean))], "INT8")})`) as any[] : [];
 	const users = await collectUsers(matches);
 	const byId = new Map(matches.map((m) => [String(m.id), m]));
 	return rows.map((r) => {
 		const m = byId.get(r.match_id);
 		return {
 			id: r.id, bettor: r.bettor, amount: Number(r.amount_cents), status: r.status, matchId: r.match_id,
-			sideLabel: m && !r.prop_key && !r.custom_bet_id ? labelForKey(r.side, users, rosterById) : r.side,
-			market: r.custom_bet_id ? (r.custom_question ?? "League market") : r.prop_key ? `Prop: ${r.prop_key}` : "Match winner",
+			sideLabel: r.event_id ? (r.event_outcome_label ?? r.side) : m && !r.prop_key && !r.custom_bet_id ? labelForKey(r.side, users, rosterById) : r.side,
+			market: r.event_id ? (r.event_question ?? "Custom event") : r.custom_bet_id ? (r.custom_question ?? "League market") : r.prop_key ? `Prop: ${r.prop_key}` : "Match winner",
 			matchLabel: m ? `${labelForKey(sideKeyOf(m, "a"), users, rosterById)} vs ${labelForKey(sideKeyOf(m, "b"), users, rosterById)}` : "",
 		};
 	});
@@ -879,14 +883,28 @@ export async function bettingData(viewer: Viewer, leagueId: string) {
 	const users = await collectUsers(open);
 	const matches = [];
 	for (const m of open) matches.push({ match: await shapeMatch(m, users, rosterById), pools: await poolsForMatch(m, pos, roster.length) });
-	const mine = (await sql`select b.*, m.player_a, m.player_b, m.team_a, m.team_b, m.kind, m.status as match_status from league_bets b
-		join league_matches m on m.id = b.match_id where m.league_id = ${leagueId}::bigint and b.bettor_id = ${viewer.id}::bigint order by b.id desc limit 100`) as any[];
+	const mine = (await sql`select b.*, m.player_a, m.player_b, m.team_a, m.team_b, m.kind, m.status as match_status, e.question as event_question
+		from league_bets b
+		left join league_matches m on m.id = b.match_id
+		left join league_events e on e.id = b.event_id
+		where coalesce(m.league_id, e.league_id) = ${leagueId}::bigint and b.bettor_id = ${viewer.id}::bigint order by b.id desc limit 100`) as any[];
 	// the bettor leaderboard names names, so it's members-only data even
 	// in a public league (aggregate pools are the public view)
 	const settled = access.member ? (await sql`select b.bettor_id::text as id, sum(b.amount_cents)::bigint as wagered, sum(b.payout_cents)::bigint as paid,
 			max(case when b.status = 'won' then b.payout_cents - b.amount_cents else 0 end)::bigint as best
-		from league_bets b join league_matches m on m.id = b.match_id
-		where m.league_id = ${leagueId}::bigint and b.status in ('won', 'lost', 'refunded') group by b.bettor_id`) as any[] : [];
+		from league_bets b
+		left join league_matches m on m.id = b.match_id
+		left join league_events e on e.id = b.event_id
+		where coalesce(m.league_id, e.league_id) = ${leagueId}::bigint and b.status in ('won', 'lost', 'refunded') group by b.bettor_id`) as any[] : [];
+	// custom events ride the same markets list, marked as events; one
+	// still in setup is the league's business until it opens, so only
+	// commissioners see it here (they manage it in the controls tab)
+	const eventRows = (await sql`select * from league_events where league_id = ${leagueId}::bigint order by id desc limit 30`) as any[];
+	const events = [];
+	for (const e of eventRows) {
+		if (e.status === "setup" && !access.commissioner) continue;
+		events.push(await shapeEvent(viewer, e));
+	}
 	const bettorUsers = await usersByIds(settled.map((r) => r.id));
 	return {
 		league: meta,
@@ -897,7 +915,8 @@ export async function bettingData(viewer: Viewer, leagueId: string) {
 		balance: await balanceOf(viewer.id),
 		strip: await stripData(leagueId, rosterById),
 		matches,
-		myBets: mine.map((b) => ({ id: String(b.id), matchId: String(b.match_id), side: b.side, propKey: b.prop_key, customBetId: b.custom_bet_id ? String(b.custom_bet_id) : null, amount: Number(b.amount_cents), status: b.status, payout: Number(b.payout_cents), matchStatus: b.match_status })),
+		events,
+		myBets: mine.map((b) => ({ id: String(b.id), matchId: b.match_id ? String(b.match_id) : null, eventId: b.event_id ? String(b.event_id) : null, eventQuestion: b.event_question ?? null, side: b.side, propKey: b.prop_key, customBetId: b.custom_bet_id ? String(b.custom_bet_id) : null, amount: Number(b.amount_cents), status: b.status, payout: Number(b.payout_cents), matchStatus: b.match_status })),
 		myStats: bettingStats(mine),
 		leaderboard: settled.map((r) => ({ screen_name: info(bettorUsers, r.id).screen_name, wagered: Number(r.wagered), net: Number(r.paid) - Number(r.wagered), biggestWin: Number(r.best) })).sort((a, b) => b.net - a.net).slice(0, 20),
 		biggestBets: meta.showBiggestBets ? await biggestBetsFor(leagueId, rosterById) : null,
@@ -948,7 +967,23 @@ export async function controlsData(viewer: Viewer, leagueId: string) {
 			bets: bets.map((b) => ({ id: String(b.id), bettor: b.bettor, marketKey: marketKeyOf(b), side: b.side, amount: Number(b.amount_cents), status: b.status, payout: Number(b.payout_cents) })),
 		});
 	}
-	return { league: await leagueMeta(leagueId), openWagered, matches: out };
+	// custom events: the league's free-standing questions, with their
+	// outcomes, pools and (commissioners only, like the match rows
+	// above) who bet what
+	const eventRows = (await sql`select * from league_events where league_id = ${leagueId}::bigint order by id desc limit 30`) as any[];
+	const eventsOut = [];
+	for (const e of eventRows) {
+		const outcomes = await eventOutcomes(sql, String(e.id));
+		const bets = (await sql`select b.*, u.screen_name as bettor from league_bets b join users u on u.id = b.bettor_id
+			where b.event_id = ${e.id}::bigint order by b.amount_cents desc limit 100`) as any[];
+		openWagered += bets.filter((b) => b.status === "open").reduce((s, b) => s + Number(b.amount_cents), 0);
+		eventsOut.push({
+			id: String(e.id), question: e.question, status: e.status, winner: e.winner_outcome,
+			outcomes, pool: poolSummary(bets, outcomes.map((o) => o.key)),
+			bets: bets.map((b) => ({ id: String(b.id), bettor: b.bettor, side: b.side, amount: Number(b.amount_cents), status: b.status, payout: Number(b.payout_cents) })),
+		});
+	}
+	return { league: await leagueMeta(leagueId), openWagered, matches: out, events: eventsOut };
 }
 
 export async function tournamentData(viewer: Viewer, tournamentId: string) {
@@ -1034,7 +1069,11 @@ export async function placeBet(viewer: Viewer, input: any) {
 		const id = newId();
 		await tx`insert into league_bets (id, match_id, bettor_id, side, prop_key, custom_bet_id, line, amount_cents)
 			values (${id}::bigint, ${m.id}::bigint, ${viewer.id}::bigint, ${side}, ${propKey}, ${customBetId}::bigint, ${line}, ${amount})`;
-		return { id, balance: await balanceOf(viewer.id) };
+		// the balance is read on the transaction itself: balanceOf goes
+		// through the shared pool, whose wallet upsert waits on this
+		// transaction's own wallet lock and deadlocks against it
+		const [w] = await tx`select balance_cents from money_wallets where user_id = ${viewer.id}::bigint`;
+		return { id, balance: Number(w.balance_cents) };
 	});
 }
 
@@ -1123,6 +1162,208 @@ async function customBetVoidFn(viewer: Viewer, b: any) {
 	});
 	await audit(viewer, "league_custom_bet_void", String(b.id), {});
 	return { ok: true };
+}
+
+// ------------------------------------------------------- custom events
+// A custom event is a free-standing question the league takes bets on —
+// no match, no standings. It reuses the match markets' money machinery
+// whole: bets escrow through league_bets (event_id set, side = the
+// outcome key), pools summarise through poolSummary, settlement pays
+// through poolPayouts and voiding through refundOutcomes. The lifecycle
+// is the creator's: setup (outcomes loaded in, no betting) → open →
+// closed → settled or void. Outcomes can be added in setup, open or
+// closed — never after settlement; a late outcome's pool starts empty.
+
+async function getEvent(eventId: string) {
+	if (!idOk(eventId)) throw new LeagueError("Choose an event.");
+	const [e] = await sql`select * from league_events where id = ${eventId}::bigint`;
+	if (!e) throw new LeagueError("No such event.");
+	return e;
+}
+
+const eventOutcomes = async (tx: Tx, eventId: string) =>
+	(await tx`select key, label from league_event_outcomes where event_id = ${eventId}::bigint order by position, key`) as { key: string; label: string }[];
+
+// Record the pool's implied percentages (the market chart's history):
+// when betting opens, on every bet, and when an outcome is added.
+async function snapshotEventTx(tx: Tx, eventId: string) {
+	const outcomes = await eventOutcomes(tx, eventId);
+	const bets = (await tx`select side, amount_cents, status from league_bets where event_id = ${eventId}::bigint`) as any[];
+	const pool = poolSummary(bets, outcomes.map((o) => o.key));
+	const pcts: Record<string, number | null> = {};
+	for (const p of pool.per) pcts[p.side] = p.pct;
+	await tx`insert into league_event_snapshots (id, event_id, total_cents, pcts)
+		values (${newId()}::bigint, ${eventId}::bigint, ${pool.total}, ${JSON.stringify(pcts)}::text::jsonb)`;
+}
+
+const cleanOutcomeLabel = (raw: unknown): string => {
+	const label = String(raw ?? "").trim().slice(0, 60);
+	if (!label) throw new LeagueError("Name the outcome.");
+	return label;
+};
+
+async function addOutcomeTx(tx: Tx, eventId: string, taken: { key: string }[], label: string) {
+	const key = outcomeKey(label, new Set(taken.map((o) => o.key)));
+	const [{ n }] = await tx`select coalesce(max(position), -1) + 1 as n from league_event_outcomes where event_id = ${eventId}::bigint`;
+	await tx`insert into league_event_outcomes (event_id, key, label, position) values (${eventId}::bigint, ${key}, ${label}, ${n})`;
+	return key;
+}
+
+async function eventCreateFn(viewer: Viewer, b: any) {
+	const lid = lidOf(b);
+	await comm(viewer, lid);
+	const question = String(b.question ?? "").trim().slice(0, 140);
+	if (!question) throw new LeagueError("Give the event a question.");
+	const labels = (Array.isArray(b.outcomes) ? b.outcomes : []).map(cleanOutcomeLabel);
+	if (new Set(labels.map((l) => l.toLowerCase())).size !== labels.length) throw new LeagueError("Two outcomes can't share a name.");
+	const id = newId();
+	await sql.begin(async (tx) => {
+		await tx`insert into league_events (id, league_id, creator_id, question) values (${id}::bigint, ${lid}::bigint, ${viewer.id}::bigint, ${question})`;
+		const taken: { key: string }[] = [];
+		for (const label of labels) taken.push({ key: await addOutcomeTx(tx, id, taken, label) });
+	});
+	await audit(viewer, "league_event_create", id, { leagueId: lid, question });
+	return { id };
+}
+
+async function eventAddOutcomeFn(viewer: Viewer, b: any) {
+	const e0 = await getEvent(String(b.eventId));
+	await comm(viewer, String(e0.league_id ?? DEFAULT_LEAGUE_ID));
+	const label = cleanOutcomeLabel(b.label);
+	await sql.begin(async (tx) => {
+		const [e] = await tx`select * from league_events where id = ${e0.id}::bigint for update`;
+		if (!e) throw new LeagueError("No such event.");
+		if (e.status === "settled" || e.status === "void") throw new LeagueError("That event is finished — its outcomes are fixed now.");
+		const taken = await eventOutcomes(tx, String(e.id));
+		if (taken.some((o) => o.label.toLowerCase() === label.toLowerCase())) throw new LeagueError("That outcome is already on the event.");
+		await addOutcomeTx(tx, String(e.id), taken, label);
+		if (e.status === "open" || e.status === "closed") await snapshotEventTx(tx, String(e.id));
+	});
+	await audit(viewer, "league_event_outcome_add", String(e0.id), { label });
+	return { ok: true };
+}
+
+async function eventOpenFn(viewer: Viewer, b: any) {
+	const e0 = await getEvent(String(b.eventId));
+	await comm(viewer, String(e0.league_id ?? DEFAULT_LEAGUE_ID));
+	await sql.begin(async (tx) => {
+		const [e] = await tx`select * from league_events where id = ${e0.id}::bigint for update`;
+		if (!e) throw new LeagueError("No such event.");
+		if (e.status === "closed") {
+			await tx`update league_events set status = 'open' where id = ${e.id}::bigint`;
+			return;
+		}
+		if (e.status !== "setup") throw new LeagueError("That event can't be opened now.");
+		const outcomes = await eventOutcomes(tx, String(e.id));
+		if (outcomes.length < 2) throw new LeagueError("Give the event at least two outcomes before opening betting.");
+		await tx`update league_events set status = 'open', opened_at = now() where id = ${e.id}::bigint`;
+		await snapshotEventTx(tx, String(e.id));
+	});
+	await audit(viewer, "league_event_open", String(e0.id), {});
+	return { ok: true };
+}
+
+async function eventCloseFn(viewer: Viewer, b: any) {
+	const e0 = await getEvent(String(b.eventId));
+	await comm(viewer, String(e0.league_id ?? DEFAULT_LEAGUE_ID));
+	const [e] = await sql`select status from league_events where id = ${e0.id}::bigint`;
+	if (!e || e.status !== "open") throw new LeagueError("That event isn't open.");
+	await sql`update league_events set status = 'closed' where id = ${e0.id}::bigint`;
+	await audit(viewer, "league_event_close", String(e0.id), {});
+	return { ok: true };
+}
+
+async function eventSettleFn(viewer: Viewer, b: any) {
+	const e0 = await getEvent(String(b.eventId));
+	await comm(viewer, String(e0.league_id ?? DEFAULT_LEAGUE_ID));
+	const outcome = String(b.outcome ?? "");
+	await sql.begin(async (tx) => {
+		const [e] = await tx`select * from league_events where id = ${e0.id}::bigint for update`;
+		if (!e) throw new LeagueError("No such event.");
+		if (e.status !== "open" && e.status !== "closed") throw new LeagueError("That event isn't taking a result.");
+		const outcomes = await eventOutcomes(tx, String(e.id));
+		if (!outcomes.some((o) => o.key === outcome)) throw new LeagueError("Pick one of the event's outcomes.");
+		const bets = (await tx`select * from league_bets where event_id = ${e.id}::bigint and status = 'open' for update`) as any[];
+		await applyOutcomes(tx, bets, poolPayouts(bets.map((x) => ({ id: String(x.id), side: String(x.side), amount: Number(x.amount_cents) })), outcome));
+		await tx`update league_events set status = 'settled', winner_outcome = ${outcome}, settled_at = now() where id = ${e.id}::bigint`;
+	});
+	await audit(viewer, "league_event_settle", String(e0.id), { outcome });
+	return { ok: true };
+}
+
+async function eventVoidFn(viewer: Viewer, b: any) {
+	const e0 = await getEvent(String(b.eventId));
+	await comm(viewer, String(e0.league_id ?? DEFAULT_LEAGUE_ID));
+	await sql.begin(async (tx) => {
+		const [e] = await tx`select * from league_events where id = ${e0.id}::bigint for update`;
+		if (!e) throw new LeagueError("No such event.");
+		if (e.status === "settled" || e.status === "void") throw new LeagueError("That event is already finished.");
+		const bets = (await tx`select * from league_bets where event_id = ${e.id}::bigint and status = 'open' for update`) as any[];
+		await applyOutcomes(tx, bets, refundOutcomes(bets.map((x) => ({ id: String(x.id), side: String(x.side), amount: Number(x.amount_cents) }))));
+		await tx`update league_events set status = 'void', settled_at = now() where id = ${e.id}::bigint`;
+	});
+	await audit(viewer, "league_event_void", String(e0.id), {});
+	return { ok: true };
+}
+
+// One event as the market view shows it: outcomes with their pools,
+// the implied-percentage history chart (server-rendered SVG), and the
+// viewer's own bets on it. Aggregate only — no bettor identities.
+async function shapeEvent(viewer: Viewer, e: any) {
+	const outcomes = await eventOutcomes(sql, String(e.id));
+	const bets = (await sql`select side, amount_cents, status from league_bets where event_id = ${e.id}::bigint`) as any[];
+	const pool = poolSummary(bets, outcomes.map((o) => o.key));
+	const snaps = (await sql`select pcts, created_at from league_event_snapshots where event_id = ${e.id}::bigint order by id`) as any[];
+	const mine = (await sql`select id::text as id, side, amount_cents, status, payout_cents from league_bets
+		where event_id = ${e.id}::bigint and bettor_id = ${viewer.id}::bigint order by id desc`) as any[];
+	const series = snaps.map((s) => ({ at: s.created_at, pcts: s.pcts ?? {} }));
+	// chart ranges for the market view's tabs: all of it, plus the last
+	// day / last hour of the recorded history when those are a real
+	// subset with a line in them (a range with no data gets no tab)
+	const chartFor = (rows: typeof series) => eventChartSvg(rows, outcomes);
+	const lastAt = series.length ? new Date(series[series.length - 1]!.at).getTime() : 0;
+	const windowed = (ms: number) => {
+		const rows = series.filter((s) => new Date(s.at).getTime() >= lastAt - ms);
+		const hasLine = rows.some((s) => outcomes.some((o) => s.pcts[o.key] != null));
+		return rows.length && rows.length < series.length && hasLine ? chartFor(rows) : null;
+	};
+	return {
+		id: String(e.id), question: e.question, status: e.status, winner: e.winner_outcome,
+		outcomes: outcomes.map((o) => ({ key: o.key, label: o.label })),
+		pool,
+		charts: { all: chartFor(series), d1: windowed(24 * 3600_000), h1: windowed(3600_000), spark: eventChartSvg(series, outcomes, { spark: true }) },
+		myBets: mine.map((x) => ({ id: x.id, side: x.side, amount: Number(x.amount_cents), status: x.status, payout: Number(x.payout_cents) })),
+	};
+}
+
+// Placing a bet on a custom event: the same wagering rule and escrow
+// as a match bet (placeBet) — membership, or a public league that has
+// opened outsider betting; the stake leaves the wallet into the pool.
+export async function placeEventBet(viewer: Viewer, input: any) {
+	const amount = Number(input.amountCents);
+	if (!Number.isSafeInteger(amount) || amount <= 0) throw new LeagueError("The bet is a whole number of cents over $0.");
+	return sql.begin(async (tx) => {
+		const [e] = await tx`select * from league_events where id = ${String(input.eventId)}::bigint for update`;
+		if (!e) throw new LeagueError("No such event.");
+		const access = await leagueAccess(viewer, String(e.league_id ?? DEFAULT_LEAGUE_ID));
+		if (!access.member && !(access.isPublic && access.outsiderBetting))
+			throw new LeagueError(access.isPublic ? "Betting on this league is members-only." : "This league is private — your account isn't on its list.");
+		if (e.status === "setup") throw new LeagueError("Betting isn't open on that event yet.");
+		if (e.status !== "open") throw new LeagueError("Betting on that event is closed.");
+		const outcomes = await eventOutcomes(tx, String(e.id));
+		const side = String(input.outcome ?? "");
+		if (!outcomes.some((o) => o.key === side)) throw new LeagueError("Pick one of the event's outcomes.");
+		await debitWallet(tx, viewer.id, amount, "this bet");
+		const id = newId();
+		await tx`insert into league_bets (id, event_id, bettor_id, side, amount_cents)
+			values (${id}::bigint, ${e.id}::bigint, ${viewer.id}::bigint, ${side}, ${amount})`;
+		await snapshotEventTx(tx, String(e.id));
+		// the balance is read on the transaction itself: balanceOf goes
+		// through the shared pool, whose wallet upsert waits on this
+		// transaction's own wallet lock and deadlocks against it
+		const [w] = await tx`select balance_cents from money_wallets where user_id = ${viewer.id}::bigint`;
+		return { id, balance: Number(w.balance_cents) };
+	});
 }
 
 // ------------------------------------------------------------ directory
@@ -1643,6 +1884,14 @@ export async function bettingApi(req: Request, viewer: Viewer | null, action: st
 		customBetCreate: async (b) => customBetCreateFn(viewer!, b),
 		customBetSettle: async (b) => customBetSettleFn(viewer!, b),
 		customBetVoid: async (b) => customBetVoidFn(viewer!, b),
+		// ---- custom events: free-standing questions, commissioner-run
+		placeEventBet: async (b) => placeEventBet(viewer!, b),
+		eventCreate: async (b) => eventCreateFn(viewer!, b),
+		eventAddOutcome: async (b) => eventAddOutcomeFn(viewer!, b),
+		eventOpen: async (b) => eventOpenFn(viewer!, b),
+		eventClose: async (b) => eventCloseFn(viewer!, b),
+		eventSettle: async (b) => eventSettleFn(viewer!, b),
+		eventVoid: async (b) => eventVoidFn(viewer!, b),
 		marketClose: async (b) => {
 			const m = await getMatch(String(b.matchId));
 			await comm(viewer, lidOfMatch(m));
