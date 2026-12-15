@@ -68,11 +68,12 @@ export async function leagueRow(leagueId: string) {
 
 // The league's public face: name, sport (branding + default format) and
 // its toggles, from the leagues row.
-export async function leagueMeta(leagueId: string): Promise<{ id: string; name: string; bio: string; sport: SportInfo; isPublic: boolean; outsiderBetting: boolean; showBiggestBets: boolean }> {
+export async function leagueMeta(leagueId: string): Promise<{ id: string; name: string; bio: string; sport: SportInfo; isPublic: boolean; outsiderBetting: boolean; showBiggestBets: boolean; autoProps: boolean }> {
 	const l = await leagueRow(leagueId);
 	return {
 		id: String(l.id), name: l.name, bio: l.bio ?? "", sport: sportInfo(l.sport),
 		isPublic: !!l.public, outsiderBetting: !!l.outsider_betting, showBiggestBets: !!l.show_biggest_bets,
+		autoProps: l.auto_props !== false,
 	};
 }
 
@@ -256,6 +257,28 @@ export function poolSummary(bets: any[], sides: string[]) {
 	return { total, seeded: false, per: [...totals.entries()].map(([side, cents], i) => ({ side, cents, odds: poolOdds(total, cents), pct: pcts ? pcts[i]! : null })) };
 }
 
+// The contract the betting and sports pages render against: every
+// market object carries a pool, always. A market with nothing in it
+// yet — a custom event still in setup, a match nobody has bet on —
+// gets the empty pool rather than no pool at all, so the pages never
+// have to guess whether pool exists. (The pages once read a pool off
+// an object that didn't carry one the way they expected, and the
+// whole Betting tab threw on it.)
+export const emptyPool = () => poolSummary([], []);
+export function ensurePool<T extends { pool?: ReturnType<typeof poolSummary> | null }>(o: T): T {
+	if (!o.pool) o.pool = emptyPool();
+	return o;
+}
+// A match's three market families: prop and custom entries carry their
+// pool on .pool (ensurePool), while the winner entry IS the pool, so
+// it is checked for the pool's own fields instead.
+export function ensurePools<P extends { winner: any; props: any[]; customs: any[] }>(pools: P): P {
+	if (!pools.winner || !Array.isArray(pools.winner.per)) pools.winner = { ...emptyPool(), open: false, ...(pools.winner ?? {}) };
+	for (const p of pools.props) ensurePool(p);
+	for (const c of pools.customs) ensurePool(c);
+	return pools;
+}
+
 // ----------------------------------------------------------- money in
 
 type Tx = typeof sql;
@@ -373,15 +396,20 @@ export async function createMatchTx(tx: Tx, creator: Viewer, spec: MatchSpec): P
 	const users = await usersByIds([...spec.aIds, ...spec.bIds]);
 	const id = newId();
 	const start = startScore(spec.handicapA ?? defaultHandicap(spec.aIds, roster), spec.handicapB ?? defaultHandicap(spec.bIds, roster));
+	// the league's auto-props toggle is read once, here, and stamped on
+	// the match: later flips of the toggle never reach back into
+	// matches that already exist
+	const [lgRow] = await tx`select auto_props from leagues where id = ${spec.leagueId}::bigint`;
+	const propsEnabled = lgRow?.auto_props !== false;
 	const [m] = await tx`insert into league_matches (id, league_id, kind, player_a, player_b, team_a, team_b, handicap_a, handicap_b,
-			scheduled_at, best_of, points_to_win, live_a, live_b, tournament_id, t_round, t_slot, seed_a, seed_b, created_by)
+			scheduled_at, best_of, points_to_win, live_a, live_b, tournament_id, t_round, t_slot, seed_a, seed_b, created_by, props_enabled)
 		values (${id}::bigint, ${spec.leagueId}::bigint, ${spec.kind},
 			${spec.kind === "singles" ? spec.aIds[0]! : null}::bigint, ${spec.kind === "singles" ? spec.bIds[0]! : null}::bigint,
 			${spec.kind === "doubles" ? JSON.stringify(spec.aIds) : null}::text::jsonb, ${spec.kind === "doubles" ? JSON.stringify(spec.bIds) : null}::text::jsonb,
 			${spec.handicapA ?? defaultHandicap(spec.aIds, roster)}, ${spec.handicapB ?? defaultHandicap(spec.bIds, roster)},
 			${spec.scheduledAt ? new Date(spec.scheduledAt) : null}, ${bestOf}, ${pointsToWin}, ${start[0]}, ${start[1]},
 			${spec.tournamentId ?? null}::bigint, ${spec.round ?? null}, ${spec.slot ?? null}, ${spec.seedA ?? null}, ${spec.seedB ?? null},
-			${creator.id}::bigint)
+			${creator.id}::bigint, ${propsEnabled})
 		returning *`;
 	const shaped = await shapeMatch(m, users, roster);
 	const [lg] = await tx`select sport from leagues where id = ${spec.leagueId}::bigint`;
@@ -541,6 +569,7 @@ export async function giveAwardTx(tx: Tx, actor: Viewer, input: { leagueId?: str
 async function poolsForMatch(m: any, ladderPos: Map<string, number>, fieldSize: number) {
 	const bets = (await sql`select * from league_bets where match_id = ${m.id}::bigint`) as any[];
 	const closures = new Set(((await sql`select market_key from league_market_closures where match_id = ${m.id}::bigint`) as any[]).map((r) => r.market_key as string));
+	const removals = new Set(((await sql`select market_key from league_market_removals where match_id = ${m.id}::bigint`) as any[]).map((r) => r.market_key as string));
 	const openFor = (key: string) => bettingOpenFor({ status: m.status, matchClosed: !!m.betting_closed, closures }, key);
 	const aKey = sideKeyOf(m, "a"), bKey = sideKeyOf(m, "b");
 	const winnerBets = bets.filter((b) => !b.prop_key && !b.custom_bet_id);
@@ -554,7 +583,10 @@ async function poolsForMatch(m: any, ladderPos: Map<string, number>, fieldSize: 
 		winner.per = [{ side: aKey, cents: 0, odds: seed.a, pct: pct[0]! }, { side: bKey, cents: 0, odds: seed.b, pct: pct[1]! }];
 		winner.seeded = true;
 	}
-	const props = PROPS.map((def) => ({
+	// the auto props exist only where the match was created with them
+	// (its league's toggle at creation time) and the league hasn't
+	// deleted the individual market since
+	const props = m.props_enabled === false ? [] : PROPS.filter((def) => !removals.has(`prop:${def.key}`)).map((def) => ({
 		key: def.key, label: def.label(Number(m.best_of)), options: def.options,
 		line: def.line ? def.line(Number(m.best_of)) : null,
 		pool: poolSummary(bets.filter((b) => b.prop_key === def.key), def.options),
@@ -562,7 +594,7 @@ async function poolsForMatch(m: any, ladderPos: Map<string, number>, fieldSize: 
 	}));
 	const customs = (await sql`select c.*, u.screen_name as creator from league_custom_bets c join users u on u.id = c.creator_id
 		where c.match_id = ${m.id}::bigint order by c.id`) as any[];
-	return {
+	return ensurePools({
 		winner,
 		props,
 		customs: customs.map((c) => ({
@@ -571,7 +603,7 @@ async function poolsForMatch(m: any, ladderPos: Map<string, number>, fieldSize: 
 			open: c.status === "open" && openFor(`custom:${c.id}`),
 			pool: poolSummary(bets.filter((b) => String(b.custom_bet_id) === String(c.id)), ["a", "b"]),
 		})),
-	};
+	});
 }
 
 async function ladderPositions(leagueId: string): Promise<{ order: string[]; pos: Map<string, number> }> {
@@ -977,11 +1009,11 @@ export async function controlsData(viewer: Viewer, leagueId: string) {
 		const bets = (await sql`select b.*, u.screen_name as bettor from league_bets b join users u on u.id = b.bettor_id
 			where b.event_id = ${e.id}::bigint order by b.amount_cents desc limit 100`) as any[];
 		openWagered += bets.filter((b) => b.status === "open").reduce((s, b) => s + Number(b.amount_cents), 0);
-		eventsOut.push({
+		eventsOut.push(ensurePool({
 			id: String(e.id), question: e.question, status: e.status, winner: e.winner_outcome,
 			outcomes, pool: poolSummary(bets, outcomes.map((o) => o.key)),
 			bets: bets.map((b) => ({ id: String(b.id), bettor: b.bettor, side: b.side, amount: Number(b.amount_cents), status: b.status, payout: Number(b.payout_cents) })),
-		});
+		}));
 	}
 	return { league: await leagueMeta(leagueId), openWagered, matches: out, events: eventsOut };
 }
@@ -1060,9 +1092,16 @@ export async function placeBet(viewer: Viewer, input: any) {
 			if (side !== sideKeyOf(m, "a") && side !== sideKeyOf(m, "b")) throw new LeagueError("Pick one of the two sides.");
 		}
 		// a market the league closed by hand (or betting closed on the
-		// whole match) takes no bets, members included
+		// whole match) takes no bets, members included; a prop the
+		// league deleted — or never created on this match — takes none
+		// either, whatever the request claims
 		const key = marketKeyOf({ prop_key: propKey, custom_bet_id: customBetId });
 		const closures = new Set(((await tx`select market_key from league_market_closures where match_id = ${m.id}::bigint`) as any[]).map((r) => r.market_key as string));
+		if (propKey) {
+			if (m.props_enabled === false) throw new LeagueError("That market isn't offered on this match.");
+			const removals = new Set(((await tx`select market_key from league_market_removals where match_id = ${m.id}::bigint`) as any[]).map((r) => r.market_key as string));
+			if (removals.has(key)) throw new LeagueError("That market has been deleted by the league.");
+		}
 		if (!bettingOpenFor({ status: m.status, matchClosed: !!m.betting_closed, closures }, key))
 			throw new LeagueError("Betting on that market is closed.");
 		await debitWallet(tx, viewer.id, amount, "this bet");
@@ -1327,13 +1366,13 @@ async function shapeEvent(viewer: Viewer, e: any) {
 		const hasLine = rows.some((s) => outcomes.some((o) => s.pcts[o.key] != null));
 		return rows.length && rows.length < series.length && hasLine ? chartFor(rows) : null;
 	};
-	return {
+	return ensurePool({
 		id: String(e.id), question: e.question, status: e.status, winner: e.winner_outcome,
 		outcomes: outcomes.map((o) => ({ key: o.key, label: o.label })),
 		pool,
 		charts: { all: chartFor(series), d1: windowed(24 * 3600_000), h1: windowed(3600_000), spark: eventChartSvg(series, outcomes, { spark: true }) },
 		myBets: mine.map((x) => ({ id: x.id, side: x.side, amount: Number(x.amount_cents), status: x.status, payout: Number(x.payout_cents) })),
-	};
+	});
 }
 
 // Placing a bet on a custom event: the same wagering rule and escrow
@@ -1557,7 +1596,8 @@ export async function sportsApi(req: Request, viewer: Viewer | null, action: str
 			await comm(viewer, lid);
 			if (b.outsiderBetting !== undefined) await sql`update leagues set outsider_betting = ${!!b.outsiderBetting} where id = ${lid}::bigint`;
 			if (b.showBiggestBets !== undefined) await sql`update leagues set show_biggest_bets = ${!!b.showBiggestBets} where id = ${lid}::bigint`;
-			await audit(viewer!, "league_toggles_set", lid, { outsiderBetting: b.outsiderBetting, showBiggestBets: b.showBiggestBets });
+			if (b.autoProps !== undefined) await sql`update leagues set auto_props = ${!!b.autoProps} where id = ${lid}::bigint`;
+			await audit(viewer!, "league_toggles_set", lid, { outsiderBetting: b.outsiderBetting, showBiggestBets: b.showBiggestBets, autoProps: b.autoProps });
 			return { ok: true };
 		},
 		operatorAdd: async (b) => {
@@ -1935,6 +1975,26 @@ export async function bettingApi(req: Request, viewer: Viewer | null, action: st
 				await tx`insert into league_market_closures (match_id, market_key, closed_by) values (${fresh.id}::bigint, ${key}, ${viewer!.id}::bigint) on conflict do nothing`;
 			});
 			await audit(viewer!, "league_market_void", String(m.id), { marketKey: key });
+			return { ok: true };
+		},
+		// deleting a prop market is not voiding it: the market is gone
+		// from every list, not refunded-and-closed. Only props, only
+		// while the market holds no bets at all — money in a market is
+		// the league's to refund through Void, never to make vanish.
+		marketDelete: async (b) => {
+			const m = await getMatch(String(b.matchId));
+			await comm(viewer, lidOfMatch(m));
+			const key = marketKeyCheck(b.marketKey);
+			if (key === "winner") throw new LeagueError("The winner market comes with the match — it can't be deleted.");
+			if (!key.startsWith("prop:") || !propDef(key.slice(5))) throw new LeagueError("Only a prop market can be deleted.");
+			await sql.begin(async (tx) => {
+				const [fresh] = await tx`select * from league_matches where id = ${m.id}::bigint for update`;
+				const [{ n }] = await tx`select count(*)::int as n from league_bets where match_id = ${fresh.id}::bigint and prop_key = ${key.slice(5)}`;
+				if (n > 0) throw new LeagueError("That market already has bets on it — void it instead to refund them. Only a market with no bets can be deleted.");
+				await tx`insert into league_market_removals (match_id, market_key, removed_by) values (${fresh.id}::bigint, ${key}, ${viewer!.id}::bigint) on conflict do nothing`;
+				await tx`delete from league_market_closures where match_id = ${fresh.id}::bigint and market_key = ${key}`;
+			});
+			await audit(viewer!, "league_market_delete", String(m.id), { marketKey: key });
 			return { ok: true };
 		},
 	});

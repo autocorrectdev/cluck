@@ -117,12 +117,12 @@ function stripHtml(strip) {
 // bars, and the pool as volume. Bet inputs only when the market is open
 // and the viewer may wager.
 function marketCard(o) {
-	const per = o.pool.per;
+	const per = (o.pool && o.pool.per) || [];
 	const lead = per.reduce((best, p) => (p.pct != null && (best == null || p.pct > best.pct) ? p : best), null);
 	let h = '<div class="mkt"><div class="row"><span class="q" style="flex:1">' + esc(o.title) + "</span>" +
 		(o.state ? '<span class="pill">' + esc(o.state) + "</span>" : "") +
 		(o.open ? "" : ' <span class="pill priv">betting closed</span>') + "</div>" +
-		'<div class="row"><span class="head">' + (lead && lead.pct != null ? lead.pct + "%" : "—") + '</span><span class="dim">' + (lead ? esc(o.sideLabel(lead.side)) : "") + (o.pool.seeded ? ' · opening line' : "") + '</span><span class="sp" style="flex:1"></span><span class="dim small">' + usd(o.pool.total) + " vol.</span></div>";
+		'<div class="row"><span class="head">' + (lead && lead.pct != null ? lead.pct + "%" : "—") + '</span><span class="dim">' + (lead ? esc(o.sideLabel(lead.side)) : "") + (o.pool && o.pool.seeded ? ' · opening line' : "") + '</span><span class="sp" style="flex:1"></span><span class="dim small">' + usd((o.pool && o.pool.total) || 0) + " vol.</span></div>";
 	for (const p of per) {
 		h += '<div class="srow"><span class="lab">' + esc(o.sideLabel(p.side)) + '</span><span class="bar"><i style="width:' + (p.pct ?? 0) + '%"></i></span><span class="pct">' + (p.pct != null ? p.pct + "%" : "—") + "</span>" +
 			(o.open && o.canBet ? '<input style="width:84px" type="number" min="1" placeholder="$" id="' + o.inputId(p.side) + '"><button class="btn" data-bet="' + o.betData(p.side) + '">Bet</button>' : "") + "</div>";
@@ -369,6 +369,7 @@ function tabSettings(d) {
 		'<div class="field"><label><input type="checkbox" id="c-public"' + (L.isPublic ? " checked" : "") + '> Public league — anyone on the instance can view its games, standings, stats and markets (aggregate only)</label></div>' +
 		'<div class="field"><label><input type="checkbox" id="c-outsider"' + (L.outsiderBetting ? " checked" : "") + '> Outsider betting — any signed-in account may bet on this league (public leagues only; private leagues never take outsider bets)</label></div>' +
 		'<div class="field"><label><input type="checkbox" id="c-biggest"' + (L.showBiggestBets ? " checked" : "") + '> Show biggest bets publicly — bettor handles and stakes appear in the biggest-bets list</label></div>' +
+		'<div class="field"><label><input type="checkbox" id="c-props"' + (L.autoProps ? " checked" : "") + '> Auto-create prop markets — matches created while this is on get the decider / sweep / total-games markets; matches that already exist keep theirs either way</label></div>' +
 		'<button class="btn" id="c-toggles">Save visibility & betting toggles</button></div>';
 	h += '<div class="box"><h3 style="margin-top:0">People</h3>' +
 		'<p class="small">Members: ' + (d.members.map((m) => "@" + esc(m.screen_name)).join(", ") || "none yet") + "</p>" +
@@ -476,7 +477,7 @@ function bindLeagueTab(tab, d) {
 		$("#c-sport-save").onclick = async () => { await act(() => api("setSport", withLid({ sport: H("#c-sport") })), "Sport set."); rerender(); };
 		$("#c-toggles").onclick = async () => {
 			await act(() => api("setVisibility", withLid({ public: $("#c-public").checked })), "Saved.");
-			await act(() => api("setToggles", withLid({ outsiderBetting: $("#c-outsider").checked, showBiggestBets: $("#c-biggest").checked })), "Toggles saved.");
+			await act(() => api("setToggles", withLid({ outsiderBetting: $("#c-outsider").checked, showBiggestBets: $("#c-biggest").checked, autoProps: $("#c-props").checked })), "Toggles saved.");
 			rerender();
 		};
 		$("#c-member-add").onclick = async () => { await act(() => api("memberAdd", withLid({ handle: H("#c-member") })), "Added."); rerender(); };

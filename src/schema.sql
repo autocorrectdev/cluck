@@ -2429,12 +2429,28 @@ create index if not exists league_prizes_match_idx on league_prizes (match_id, i
 -- lives on the leagues table below, per league.)
 alter table league_players add column if not exists color text;
 alter table league_matches add column if not exists betting_closed boolean not null default false;
+-- whether this match was created with the auto prop markets (decider /
+-- sweep / total games). Stamped at creation from the league's
+-- auto_props toggle, so flipping the toggle never touches matches
+-- that already exist.
+alter table league_matches add column if not exists props_enabled boolean not null default true;
 -- one row per market the league has closed by hand (market keys are
 -- league-math's: "winner", "prop:<key>", "custom:<id>")
 create table if not exists league_market_closures (
 	match_id bigint not null references league_matches (id) on delete cascade,
 	market_key text not null,
 	closed_by bigint,
+	created_at timestamptz not null default now(),
+	primary key (match_id, market_key)
+);
+-- one row per prop market the league has DELETED from a match (only
+-- ever "prop:<key>" keys, and only while the market held no bets).
+-- A removed prop is gone from every market list — not closed, not
+-- voided, absent.
+create table if not exists league_market_removals (
+	match_id bigint not null references league_matches (id) on delete cascade,
+	market_key text not null,
+	removed_by bigint,
 	created_at timestamptz not null default now(),
 	primary key (match_id, market_key)
 );
@@ -2485,6 +2501,11 @@ insert into leagues (id, name) values (1, 'League 1') on conflict (id) do nothin
 -- the league's bio/about text: plain text, deliberately uncapped —
 -- no length check in the app, the column takes whatever the league writes
 alter table leagues add column if not exists bio text not null default '';
+-- auto-create the prop markets (decider / sweep / total games) on new
+-- matches. On by default — the long-standing behaviour. Stamped onto
+-- each match at creation (league_matches.props_enabled), so turning
+-- it off only affects matches created afterwards.
+alter table leagues add column if not exists auto_props boolean not null default true;
 -- one-time carry-over of the old league's name (schema_steps-guarded, so
 -- a later rename in the new UI is never overwritten on restart)
 do $$ begin

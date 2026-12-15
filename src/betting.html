@@ -134,13 +134,13 @@ function stripHtml(strip) {
 // Kalshi-style market card — aggregate only: question, leading implied
 // percentage, both sides as percentages, pool as volume, state chip.
 function marketCard(o) {
-	const per = o.pool.per;
+	const per = (o.pool && o.pool.per) || [];
 	const lead = per.reduce((best, p) => (p.pct != null && (best == null || p.pct > best.pct) ? p : best), null);
 	const slug = (s) => String(s).replace(/[^A-Za-z0-9]/g, "");
 	let h = '<div class="mkt"><div class="row"><span class="q" style="flex:1">' + esc(o.title) + "</span>" +
 		(o.state ? '<span class="pill">' + esc(o.state) + "</span>" : "") +
 		(o.open ? "" : ' <span class="pill priv">betting closed</span>') + "</div>" +
-		'<div class="row"><span class="head">' + (lead && lead.pct != null ? lead.pct + "%" : "—") + '</span><span class="dim">' + (lead ? esc(o.sideLabel(lead.side)) : "") + (o.pool.seeded ? " · opening line" : "") + '</span><span style="flex:1"></span><span class="dim small">' + usd(o.pool.total) + " vol.</span></div>";
+		'<div class="row"><span class="head">' + (lead && lead.pct != null ? lead.pct + "%" : "—") + '</span><span class="dim">' + (lead ? esc(o.sideLabel(lead.side)) : "") + (o.pool && o.pool.seeded ? " · opening line" : "") + '</span><span style="flex:1"></span><span class="dim small">' + usd((o.pool && o.pool.total) || 0) + " vol.</span></div>";
 	for (const p of per) {
 		const inputId = "in-" + o.matchId + "-" + o.kind + "-" + slug(o.extra) + "-" + slug(p.side);
 		h += '<div class="srow"><span class="lab">' + esc(o.sideLabel(p.side)) + '</span><span class="bar"><i style="width:' + (p.pct ?? 0) + '%"></i></span><span class="pct">' + (p.pct != null ? p.pct + "%" : "—") + "</span>" +
@@ -150,7 +150,7 @@ function marketCard(o) {
 	return h + "</div>";
 }
 function poolsCards(m, pools, canBet, joinNote) {
-	let h = marketCard({ title: "Will " + m.a.label + " beat " + m.b.label + "?", pool: pools.winner, open: pools.winner.open, state: "", canBet, joinNote, matchId: m.id, kind: "winner", extra: "w", sideLabel: (s) => (s === m.a.key ? m.a.label : m.b.label) });
+	let h = marketCard({ title: "Will " + m.a.label + " beat " + m.b.label + "?", pool: pools.winner, open: pools.winner ? pools.winner.open : false, state: "", canBet, joinNote, matchId: m.id, kind: "winner", extra: "w", sideLabel: (s) => (s === m.a.key ? m.a.label : m.b.label) });
 	for (const p of pools.props) h += marketCard({ title: "Prop: " + p.label, pool: p.pool, open: p.open, state: "", canBet, joinNote, matchId: m.id, kind: "prop", extra: p.key, sideLabel: (s) => s });
 	for (const c of pools.customs) h += marketCard({ title: c.question, pool: c.pool, open: c.open, state: c.status !== "open" ? c.status : "", canBet, joinNote, matchId: m.id, kind: "custom", extra: c.id, sideLabel: (s) => (s === "a" ? c.labelA : c.labelB) });
 	return h;
@@ -220,11 +220,11 @@ function bindBets(root) {
 // don't, so their cards ship without). Clicking opens the market's own
 // page: graph + bet slip on desktop, graph-first on mobile.
 const CHART_COLORS = ["#f2385f", "#ffa53d", "#2fbf71", "#1d9bf0", "#a259ff", "#e2b719", "#ff7ab8", "#4dd0e1"];
-const pctOf = (ev, key) => { const p = ev.pool.per.find((x) => x.side === key); return p ? p.pct : null; };
-const centsOf = (ev, key) => { const p = ev.pool.per.find((x) => x.side === key); return p ? p.cents : 0; };
-const oddsOf = (ev, key) => { const p = ev.pool.per.find((x) => x.side === key); return p ? p.odds : null; };
+const pctOf = (ev, key) => { const p = ((ev.pool && ev.pool.per) || []).find((x) => x.side === key); return p ? p.pct : null; };
+const centsOf = (ev, key) => { const p = ((ev.pool && ev.pool.per) || []).find((x) => x.side === key); return p ? p.cents : 0; };
+const oddsOf = (ev, key) => { const p = ((ev.pool && ev.pool.per) || []).find((x) => x.side === key); return p ? p.odds : null; };
 function eventCard(ev) {
-	const sorted = [...ev.pool.per].sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1));
+	const sorted = [...((ev.pool && ev.pool.per) || [])].sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1));
 	const top = sorted.slice(0, 3);
 	let h = '<div class="card" data-open-event="' + ev.id + '"><div class="row"><span class="tag">🎲 Custom event</span>' +
 		(ev.status === "setup" ? '<span class="pill priv">opens soon</span>' : ev.status === "closed" ? '<span class="pill priv">betting closed</span>' : ev.status === "settled" ? '<span class="pill">settled</span>' : ev.status === "void" ? '<span class="pill priv">void</span>' : "") + "</div>" +
@@ -234,17 +234,21 @@ function eventCard(ev) {
 		h += '<div class="prow"><span class="lab">' + esc(o ? o.label : p.side) + '</span><span class="mult">' + (p.odds ? p.odds.toFixed(2) + "x" : "—") + '</span><span class="pctpill">' + (p.pct != null ? p.pct + "%" : "—") + "</span></div>";
 	}
 	if (sorted.length > 3) h += '<div class="dim small">+' + (sorted.length - 3) + " more outcomes</div>";
-	h += '<div class="spark">' + ev.charts.spark + '</div><div class="dim small">' + usd(ev.pool.total) + " pool</div></div>";
+	h += '<div class="spark">' + ev.charts.spark + '</div><div class="dim small">' + usd((ev.pool && ev.pool.total) || 0) + " pool</div></div>";
 	return h;
 }
 function matchCard(m, pools) {
-	const per = pools.winner.pool.per;
+	// pools.winner IS the winner pool (the server sends the pool itself,
+	// not a wrapper around one) — read it as such, and read defensively
+	// so a pool-less entry can never take the whole grid down again
+	const winner = pools.winner || {};
+	const per = winner.per || [];
 	let h = '<div class="card" data-open-match="' + m.id + '"><div class="row"><span class="tag">🏓 Match</span><span class="dim small">' + when(m.scheduledAt) + "</span></div>" +
 		'<div class="t">' + esc(m.a.label) + " vs " + esc(m.b.label) + "</div>";
 	for (const p of per) {
 		h += '<div class="prow"><span class="lab">' + esc(p.side === m.a.key ? m.a.label : m.b.label) + '</span><span class="mult">' + (p.odds ? p.odds.toFixed(2) + "x" : "—") + '</span><span class="pctpill">' + (p.pct != null ? p.pct + "%" : "—") + "</span></div>";
 	}
-	h += '<div class="spark"></div><div class="dim small">' + usd(pools.winner.pool.total) + " pool · best of " + m.bestOf + "</div></div>";
+	h += '<div class="spark"></div><div class="dim small">' + usd(winner.total || 0) + " pool · best of " + m.bestOf + "</div></div>";
 	return h;
 }
 function tabMarkets(d) {
@@ -280,14 +284,14 @@ function eventPage(ev, d) {
 	let h = '<p><button class="btn" data-back>← All markets</button></p><div class="evlayout" id="evlayout">' +
 		'<div><div class="row"><span class="tag">🎲 Custom event</span>' +
 		(ev.status === "setup" ? '<span class="pill priv">betting opens soon</span>' : ev.status === "closed" ? '<span class="pill priv">betting closed</span>' : ev.status === "settled" ? '<span class="pill">settled — ' + esc(label(ev.winner)) + " won</span>" : ev.status === "void" ? '<span class="pill priv">void — stakes refunded</span>' : "") + "</div>" +
-		'<h2 style="margin:10px 0 4px">' + esc(ev.question) + '</h2><p class="dim" style="margin:0">' + usd(ev.pool.total) + " pool · winners split the pot</p>";
+		'<h2 style="margin:10px 0 4px">' + esc(ev.question) + '</h2><p class="dim" style="margin:0">' + usd((ev.pool && ev.pool.total) || 0) + " pool · winners split the pot</p>";
 	const ranges = [["all", "All"]]; if (ev.charts.d1) ranges.push(["d1", "1D"]); if (ev.charts.h1) ranges.push(["h1", "1H"]);
 	if (ranges.length > 1) h += '<div class="rtabs">' + ranges.map(([k, t]) => '<button class="btn' + (k === "all" ? " on" : "") + '" data-range="' + k + '">' + t + "</button>").join("") + "</div>";
 	h += '<div data-chart="all">' + ev.charts.all + "</div>";
 	if (ev.charts.d1) h += '<div data-chart="d1" style="display:none">' + ev.charts.d1 + "</div>";
 	if (ev.charts.h1) h += '<div data-chart="h1" style="display:none">' + ev.charts.h1 + "</div>";
 	ev.outcomes.forEach((o, i) => {
-		const p = ev.pool.per.find((x) => x.side === o.key) || { pct: null, odds: null, cents: 0 };
+		const p = ((ev.pool && ev.pool.per) || []).find((x) => x.side === o.key) || { pct: null, odds: null, cents: 0 };
 		h += '<button class="orow' + (i >= 5 ? " more" : "") + '" data-pick="' + esc(o.key) + '"' + (i >= 5 ? ' style="display:none"' : "") + '><span style="flex:1"><span class="row" style="gap:8px"><span class="dot" style="background:' + CHART_COLORS[i % CHART_COLORS.length] + '"></span><span class="lab">' + esc(o.label) + '</span></span><span class="bar2" style="background:' + CHART_COLORS[i % CHART_COLORS.length] + ";width:" + (p.pct ?? 0) + '%"></span></span>' +
 			'<span class="mult">' + (p.odds ? p.odds.toFixed(2) + "x" : "—") + '</span><span class="pctpill">' + (p.pct != null ? p.pct + "%" : "—") + "</span></button>";
 	});
@@ -295,7 +299,7 @@ function eventPage(ev, d) {
 	h += "</div>";
 	// the slip
 	h += '<div class="slip" id="slip"><button class="btn backbtn" id="slip-back">← Back</button><div class="q">' + esc(ev.question) + '</div><div class="outs">' +
-		ev.outcomes.map((o) => { const p = ev.pool.per.find((x) => x.side === o.key) || { pct: null }; return '<button class="outbtn" data-out="' + esc(o.key) + '"><span class="lab">' + esc(o.label) + '</span><span class="pctpill">' + (p.pct != null ? p.pct + "%" : "—") + "</span></button>"; }).join("") + "</div>" +
+		ev.outcomes.map((o) => { const p = ((ev.pool && ev.pool.per) || []).find((x) => x.side === o.key) || { pct: null }; return '<button class="outbtn" data-out="' + esc(o.key) + '"><span class="lab">' + esc(o.label) + '</span><span class="pctpill">' + (p.pct != null ? p.pct + "%" : "—") + "</span></button>"; }).join("") + "</div>" +
 		'<input class="amt" id="slip-amt" type="text" inputmode="decimal" placeholder="$0" autocomplete="off">' +
 		'<div class="payline" id="slip-pay"></div><div class="balline">' + usd(d.balance) + " available</div>" +
 		'<div class="chips">' + [10, 50, 100, 500].map((n) => '<button class="btn" data-chip="' + n + '">' + n + "</button>").join("") + '<button class="btn" data-chip="max">Max</button></div>' +
@@ -320,7 +324,8 @@ function slipPreview(ev) {
 	if (!SLIP || !SLIP.outcome) { pay.textContent = "Pick an outcome"; return; }
 	if (!stake || stake <= 0) { pay.textContent = ""; return; }
 	const side = centsOf(ev, SLIP.outcome);
-	const est = Math.floor(((ev.pool.total + stake) * stake) / (side + stake));
+	const poolTotal = (ev.pool && ev.pool.total) || 0;
+	const est = Math.floor(((poolTotal + stake) * stake) / (side + stake));
 	pay.textContent = "Payout if right ≈ " + usd(est) + " (" + (est / stake).toFixed(2) + "x) · estimate — the pool moves until close";
 	if (err && stake > S.data.balance) err.textContent = "That's more than your balance.";
 	else if (err && err.textContent.startsWith("That's more")) err.textContent = "";
@@ -432,13 +437,13 @@ async function loadControls() {
 	} catch (e) { $("#tabbody").innerHTML = '<p class="err">' + esc(e.message) + "</p>"; }
 }
 function marketRow(name, pool, open, key, matchId, extra) {
-	return '<div class="row" style="margin-top:8px"><span style="flex:1"><b>' + esc(name) + '</b> <span class="dim small">pool ' + usd(pool.total) + (open ? "" : " · closed") + "</span></span>" +
+	return '<div class="row" style="margin-top:8px"><span style="flex:1"><b>' + esc(name) + '</b> <span class="dim small">pool ' + usd((pool && pool.total) || 0) + (open ? "" : " · closed") + "</span></span>" +
 		(open
 			? '<button class="btn" data-mclose="' + matchId + "|" + key + '">Close betting</button><button class="btn danger" data-mvoid="' + matchId + "|" + key + '">Void (refund)</button>'
 			: '<button class="btn" data-mopen="' + matchId + "|" + key + '">Reopen</button>') + (extra || "") + "</div>";
 }
 function tabControls(c) {
-	let h = '<div class="box"><b>Open money right now:</b> ' + usd(c.openWagered) + ' across all markets. Winner pools and props exist on every scheduled match automatically — markets attach to matches, tournament or not.</div>';
+	let h = '<div class="box"><b>Open money right now:</b> ' + usd(c.openWagered) + ' across all markets. A winner pool exists on every scheduled match automatically; the prop markets come with it unless the league turned auto-props off in its settings.</div>';
 	h += '<div class="box"><h3 style="margin-top:0">New market on a match</h3>' +
 		'<div class="field"><label>Match</label><select id="cm-match">' + c.matches.filter((x) => x.match.status === "scheduled" || x.match.status === "live").map((x) => '<option value="' + x.match.id + '">' + esc(x.match.a.label) + " vs " + esc(x.match.b.label) + " (" + x.match.status + ")</option>").join("") + "</select></div>" +
 		'<div class="field"><label>Question</label><input id="cm-q" placeholder="Dad loses a game by 8+?"></div>' +
@@ -453,7 +458,7 @@ function tabControls(c) {
 	for (const ev of c.events || []) {
 		h += '<div class="box"><span class="tag">🎲 Custom event</span> <b>' + esc(ev.question) + '</b> <span class="pill">' + esc(ev.status) + "</span>" +
 			(ev.status === "settled" ? ' <span class="dim small">winner: ' + esc((ev.outcomes.find((o) => o.key === ev.winner) || {}).label || ev.winner || "") + "</span>" : "") +
-			ev.outcomes.map((o) => { const p = ev.pool.per.find((x) => x.side === o.key) || { cents: 0, pct: null }; return '<div class="row" style="margin-top:6px"><span style="flex:1">' + esc(o.label) + '</span><span class="dim small">pool ' + usd(p.cents) + (p.pct != null ? " · " + p.pct + "%" : "") + "</span></div>"; }).join("");
+			ev.outcomes.map((o) => { const p = ((ev.pool && ev.pool.per) || []).find((x) => x.side === o.key) || { cents: 0, pct: null }; return '<div class="row" style="margin-top:6px"><span style="flex:1">' + esc(o.label) + '</span><span class="dim small">pool ' + usd(p.cents) + (p.pct != null ? " · " + p.pct + "%" : "") + "</span></div>"; }).join("");
 		if (ev.status === "setup" || ev.status === "open" || ev.status === "closed")
 			h += '<div class="row" style="margin-top:10px"><input id="evo-' + ev.id + '" placeholder="Add an outcome…" style="flex:1"><button class="btn" data-evadd="' + ev.id + '">Add outcome</button></div>';
 		h += '<div class="row" style="margin-top:10px">';
@@ -475,7 +480,7 @@ function tabControls(c) {
 			'<div class="row" style="margin-top:8px"><span style="flex:1"><b>Whole match</b></span>' +
 			(x.bettingClosed ? '<button class="btn" data-mopen="' + m.id + '|">Reopen all betting</button>' : '<button class="btn" data-mclose="' + m.id + '|">Close all betting</button>') + "</div>";
 		h += marketRow("Match winner", x.pools.winner, x.pools.winner.open, "winner", m.id, "");
-		for (const p of x.pools.props) h += marketRow("Prop: " + p.label, p.pool, p.open, "prop:" + p.key, m.id, "");
+		for (const p of x.pools.props) h += marketRow("Prop: " + p.label, p.pool, p.open, "prop:" + p.key, m.id, '<button class="btn danger" data-mdelete="' + m.id + "|prop:" + p.key + '">Delete</button>');
 		for (const cu of x.pools.customs) {
 			const settle = (m.status === "finished" && cu.status === "open" && !cu.autoKey)
 				? '<button class="btn" data-csettle="' + cu.id + ':a">Settle: A won</button><button class="btn" data-csettle="' + cu.id + ':b">Settle: B won</button>' : "";
@@ -500,6 +505,10 @@ function bindControls() {
 	document.querySelectorAll("[data-mvoid]").forEach((b) => b.onclick = async () => {
 		const [matchId, key] = b.dataset.mvoid.split("|");
 		await act(() => api("marketVoid", { matchId, marketKey: key }), "Voided — stakes refunded."); rerun();
+	});
+	document.querySelectorAll("[data-mdelete]").forEach((b) => b.onclick = async () => {
+		const [matchId, key] = b.dataset.mdelete.split("|");
+		await act(() => api("marketDelete", { matchId, marketKey: key }), "Market deleted."); rerun();
 	});
 	document.querySelectorAll("[data-csettle]").forEach((b) => b.onclick = async () => {
 		const [cid, option] = b.dataset.csettle.split(":");
