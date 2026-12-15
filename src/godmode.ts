@@ -768,7 +768,7 @@ Object.assign(portalActions, {
 			sql`select p.created_at, 'post' as action, u.screen_name as actor, p.id::text as target from posts p join users u on u.id = p.user_id order by p.id desc limit 40`,
 			sql`select created_at, 'signup' as action, screen_name as actor, id::text as target from users where instance is null order by id desc limit 25`,
 			sql`select created_at, 'handle sale' as action, handle as actor, id::text as target from handle_sales order by id desc limit 25`,
-			sql`select created_at, 'login' as action, u.screen_name as actor, e.user_id::text as target from login_events e join users u on u.id = e.user_id
+			sql`select e.created_at, 'login' as action, u.screen_name as actor, e.user_id::text as target from login_events e join users u on u.id = e.user_id
 				where not (e.user_id::text = any(${sql.array(godIds)}::text[])) order by e.id desc limit 40`,
 		]);
 		const all = [...audits, ...posts, ...signups, ...sales, ...logins]
