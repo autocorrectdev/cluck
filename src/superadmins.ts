@@ -123,6 +123,7 @@ export const GODMODE_POWERS = {
 	maintenance: "Maintenance mode",
 	author_any: "Author-level control of any post",
 	avatar_gift: "Gift avatar styles to any account",
+	verification_builder: "Verification Builder (gift custom checkmarks)",
 	joined: "Custom joined date",
 	checkmark: "The godmode checkmark",
 	bless_reaction: "Bless reactions on posts",
@@ -145,7 +146,7 @@ export type GodmodePower = keyof typeof GODMODE_POWERS;
 export const GODMODE_POWER_KEYS = Object.keys(GODMODE_POWERS) as GodmodePower[];
 
 // the powers that ship root-only, per the owner's orders across the build
-const ROOT_DEFAULT_POWERS: ReadonlySet<string> = new Set(["sign_in_as", "managed", "membership", "mood", "backup", "maintenance", "author_any", "avatar_gift", "owner_strip", "peek"]);
+const ROOT_DEFAULT_POWERS: ReadonlySet<string> = new Set(["sign_in_as", "managed", "membership", "mood", "backup", "maintenance", "author_any", "avatar_gift", "verification_builder", "owner_strip", "peek"]);
 
 export type PowerScope = "members" | "root" | "off";
 export const powerScope = (key: GodmodePower): PowerScope => {

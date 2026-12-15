@@ -60,6 +60,18 @@ create table if not exists user_badges (
 	primary key (user_id, badge_id)
 );
 create index if not exists user_badges_badge_idx on user_badges(badge_id);
+-- a gifted checkmark from the Verification Builder (godmode.ts): one per
+-- account, the seal's colour and the text its verification sheet carries.
+-- Not custom_badges above: those are image badges worn after the name;
+-- this one recolours the checkmark itself.
+create table if not exists builder_badges (
+	user_id bigint primary key references users(id) on delete cascade,
+	color text not null check(color ~ '^#[0-9a-f]{6}$'),
+	label text not null check(char_length(label) between 1 and 200),
+	granted_by bigint references users(id) on delete set null,
+	created_at timestamptz not null default now(),
+	updated_at timestamptz not null default now()
+);
 -- accounts used to hold a single custom badge
 do $$ begin
 	if exists (select 1 from information_schema.columns where table_name = 'users' and column_name = 'custom_badge_id') then

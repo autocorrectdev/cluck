@@ -11,16 +11,17 @@ import { STAFF_HANDLE } from "./invites";
 import { badgeList, hiddenLabels, labelTakesSlot } from "./model";
 import { toUser, userCols } from "./users";
 
-// GET /i/api/xitter/badges?names=a,b: { a: { badges: [{ url, description }], gold, labels: [{ text, url?, icon? }] }, ... },
+// GET /i/api/xitter/badges?names=a,b: { a: { badges: [{ url, description }], gold, labels: [{ text, url?, icon? }], custom? }, ... },
 // only accounts that wear more than one badge, a gold translator globe
 // (X's yellow "moderator" globe, recoloured for translator moderators),
-// or a label the client's one slot hid
+// a label the client's one slot hid, or a gifted builder checkmark the
+// page script recolours (custom: its colour and its sheet text)
 export async function extraBadges(viewerId: string, url: URL): Promise<Response> {
 	const names = [...new Set((url.searchParams.get("names") ?? "").split(",").map((n) => n.trim().toLowerCase()).filter((n) => {
 		const at = n.indexOf("@");
 		return at < 0 ? STAFF_HANDLE.test(n) : STAFF_HANDLE.test(n.slice(0, at)) && /^[a-z0-9.-]{1,253}(?::\d{1,5})?$/.test(n.slice(at + 1));
 	}))].slice(0, 50);
-	const out: Record<string, { badges: { url: string; description: string; org?: string }[]; gold: boolean; labels: { text: string; url?: string; icon?: string }[] }> = {};
+	const out: Record<string, { badges: { url: string; description: string; org?: string }[]; gold: boolean; labels: { text: string; url?: string; icon?: string }[]; custom?: { color: string; label: string } }> = {};
 	if (names.length) {
 		const rows = await sql`select ${userCols(viewerId)} from users u where lower(u.screen_name) = any(${sql.array(names, "TEXT")})`;
 		for (const r of rows) {
@@ -28,7 +29,8 @@ export async function extraBadges(viewerId: string, url: URL): Promise<Response>
 			const badges = badgeList(u).slice(labelTakesSlot(u) ? 0 : 1).map(({ url, description, org }) => ({ url, description, ...(org ? { org } : {}) }));
 			const gold = u.translator === "moderator";
 			const labels = hiddenLabels(u);
-			if (badges.length || gold || labels.length) out[u.screen_name.toLowerCase()] = { badges, gold, labels };
+			const custom = u.builder_badge ? { color: u.builder_badge.color, label: u.builder_badge.label } : undefined;
+			if (badges.length || gold || labels.length || custom) out[u.screen_name.toLowerCase()] = { badges, gold, labels, ...(custom ? { custom } : {}) };
 		}
 	}
 	return Response.json(out, { headers: { "cache-control": "private, max-age=60" } });
@@ -118,6 +120,7 @@ export const BADGES_SCRIPT = String.raw`(function(){
 		var line=profileLine(box),row=line&&line.parentElement;
 		if(row)[].forEach.call(row.querySelectorAll("[data-xitter-labels]"),function(l){if(l.getAttribute("data-xitter-labels")!==name)l.remove()});
 		if(!(known[name]&&known[name].gold))[].forEach.call(box.querySelectorAll("svg[data-xitter-gold]"),function(g){g.style.removeProperty("color");g.removeAttribute("data-xitter-gold")});
+		if(!(known[name]&&known[name].custom))[].forEach.call(box.querySelectorAll("svg[data-xitter-custom]"),function(g){g.style.removeProperty("color");g.querySelectorAll("path").forEach(function(p){p.style.removeProperty("fill")});g.removeAttribute("data-xitter-custom")});
 	}
 	function drawLabels(box,name,labels){
 		var line=findLine(around(box))||profileLine(box);
@@ -264,6 +267,15 @@ export const BADGES_SCRIPT = String.raw`(function(){
 		var k=known[name];
 		// the translator globe X draws (its label is the client's "Translator account")
 		if(k.gold)box.querySelectorAll('svg[aria-label="Translator account"]').forEach(function(g){g.style.setProperty("color","#d4a72c","important");g.setAttribute("data-xitter-gold","")});
+		// a gifted builder checkmark: the client drew its own seal for the
+		// account (the server counts the gift as verified); paint it the
+		// gift's colour, over the client's blue or gold alike
+		if(k.custom)box.querySelectorAll('svg[data-testid="icon-verified"]').forEach(function(g){
+			if(!own(g,box))return;
+			g.style.setProperty("color",k.custom.color,"important");
+			g.querySelectorAll("path").forEach(function(p){p.style.setProperty("fill",k.custom.color,"important")});
+			g.setAttribute("data-xitter-custom",name);
+		});
 		if(k.labels&&k.labels.length)drawLabels(box,name,k.labels);
 		if(!k.badges.length)return;
 		// this name's rows, not those of a name inside it (a hover card's)

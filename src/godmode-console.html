@@ -172,6 +172,7 @@
 		<button data-tab="danger"><span>Danger</span></button>
 		<button data-tab="pulse"><span>Instance Pulse</span></button>
 		<button data-tab="people"><span>People</span></button>
+		<button data-tab="builder"><span>Verification Builder</span></button>
 		<button data-tab="emoji"><span>My emoji</span></button>
 		<button data-tab="featured"><span>Featured</span></button>
 		<button data-tab="instance" data-root="1"><span>Instance</span></button>
@@ -564,6 +565,37 @@ const views = {
 			'<div class="box"><div class="row"><input id="pk-name" placeholder="account handle"><button class="btn" id="pk-load">Load</button><button class="btn danger" id="pk-clear" style="display:none">Remove all perks</button></div><div id="pk-list"></div></div>';
 		$("#pk-load").onclick = () => act(async () => { const d = await api("perksLookup", { name: $("#pk-name").value }); const clear = $("#pk-clear"); if (d.root) { clear.style.display = "none"; $("#pk-list").innerHTML = '<p class="dim" style="margin-top:10px">The root account already has every power — perks don\'t apply to it.</p>'; return; } clear.style.display = ""; $("#pk-list").innerHTML = d.perks.map((x) => '<div class="row" style="justify-content:space-between;margin-top:8px"><span>' + esc(x.label) + '</span><span class="seg" data-pk="' + esc(x.key) + '">' + ["off", "on"].map((v) => '<button data-v="' + v + '"' + ((v === "on") === x.on ? ' class="on"' : "") + ">" + v + "</button>").join("") + "</span></div>").join(""); $$("[data-pk]", main).forEach((sg) => $$("button", sg).forEach((b) => (b.onclick = () => act(() => api("setPerk", { name: d.name, key: sg.getAttribute("data-pk"), on: b.getAttribute("data-v") === "on" }), "Saved.").then(() => $("#pk-load").click())))); });
 		$("#pk-clear").onclick = () => { if (!confirm("Remove ALL perks from @" + $("#pk-name").value + "?")) return; act(() => api("clearPerks", { name: $("#pk-name").value }), "All perks removed.").then(() => $("#pk-load").click()); };
+	},
+
+	async builder(main) {
+		const d = await api("builderList");
+		const SEAL = "M22.25 12c0-1.43-.88-2.67-2.19-3.34.46-1.39.2-2.9-.81-3.91s-2.52-1.27-3.91-.81C14.67 3.12 13.43 2.25 12 2.25c-1.43 0-2.67.88-3.34 2.19-1.39-.46-2.9-.2-3.91.81-1.01 1.01-1.27 2.52-.81 3.91C3.12 9.33 2.25 10.57 2.25 12c0 1.43.88 2.67 2.19 3.34-.46 1.39-.2 2.9.81 3.91s2.52 1.27 3.91.81c.67 1.31 1.91 2.19 3.34 2.19 1.43 0 2.67-.88 3.34-2.19 1.39.46 2.9.2 3.91-.81 1.01-1.01 1.27-2.52.81-3.91 1.31-.67 2.19-1.91 2.19-3.34zm-11.52 4.55-3.5-3.5 1.06-1.06 2.44 2.44 5.44-5.44 1.06 1.06-6.5 6.5z";
+		const seal = (color, size) => '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" aria-hidden="true" style="flex:none;vertical-align:-3px"><path fill="' + esc(color) + '" d="' + SEAL + '"/></svg>';
+		const rows = d.badges.map((b) => '<tr><td><span class="row" style="flex-wrap:nowrap">' + seal(b.color, 18) + '<span><b>' + esc(b.display_name) + '</b> <span class="dim">@' + esc(b.name) + "</span></span></span></td><td>" + esc(b.label) + '</td><td class="dim small">' + esc(b.color) + " · by @" + esc(b.granted_by || "—") + " · " + esc(when(b.updated_at)) + '</td><td><span class="row"><button class="btn" data-edit="' + esc(b.name) + '">Edit</button><button class="btn danger" data-revoke-badge="' + esc(b.name) + '">Revoke</button></span></td></tr>').join("");
+		main.innerHTML = "<h1>Verification Builder</h1>" +
+			'<p class="dim">Gift any account a checkmark: pick the seal\'s colour and write what its verification sheet says. One badge per account — granting again edits the one they have. It replaces whatever checkmark story they had: their own badge\'s sheet text included. The root account can\'t be given one.</p>' +
+			'<div class="box"><h2>Grant or edit a badge</h2>' +
+			'<div class="grid2"><div class="field"><label>Account</label><input id="vb-name" placeholder="handle"></div>' +
+			'<div class="field"><label>Seal colour</label><span class="row"><input type="color" id="vb-color" value="#14b8a6"><input id="vb-hex" value="#14b8a6" size="9" maxlength="7" class="mono"></span></div></div>' +
+			'<div class="field"><label>What the badge says (up to 200 characters — @handles in it link to the account)</label><input id="vb-label" maxlength="200" placeholder="This account is Premium because it’s an affiliate of @DFPP on Cluck!"></div>' +
+			'<div class="field"><label>Preview</label><div class="box" style="margin:0"><p style="margin:0 0 6px"><b id="vb-pv-name">Some account</b> <span id="vb-pv-seal"></span></p><p class="dim" style="margin:0" id="vb-pv-label"></p></div></div>' +
+			'<button class="btn primary" id="vb-grant">Grant the badge</button></div>' +
+			"<h2>Badges out there</h2>" + (d.badges.length ? '<table class="table"><tr><th>Account</th><th>What it says</th><th>Colour · granted</th><th></th></tr>' + rows + "</table>" : '<p class="dim">No builder badges yet.</p>');
+		const paint = () => {
+			const color = /^#[0-9a-f]{6}$/i.test($("#vb-hex").value) ? $("#vb-hex").value : "#14b8a6";
+			$("#vb-pv-seal").innerHTML = seal(color, 20);
+			$("#vb-pv-name").textContent = $("#vb-name").value ? "@" + $("#vb-name").value.replace(/^@/, "") : "Some account";
+			$("#vb-pv-label").textContent = $("#vb-label").value || "The sheet text you write shows here.";
+		};
+		$("#vb-color").oninput = (e) => { $("#vb-hex").value = e.target.value; paint(); };
+		$("#vb-hex").oninput = (e) => { if (/^#[0-9a-f]{6}$/i.test(e.target.value)) $("#vb-color").value = e.target.value; paint(); };
+		$("#vb-name").oninput = paint;
+		$("#vb-label").oninput = paint;
+		paint();
+		$("#vb-grant").onclick = () => act(() => api("builderGrant", { name: $("#vb-name").value, color: $("#vb-hex").value, label: $("#vb-label").value }), "Badge granted.").then(() => route("builder"));
+		const byName = Object.fromEntries(d.badges.map((b) => [b.name, b]));
+		$$("[data-edit]", main).forEach((btn) => (btn.onclick = () => { const b = byName[btn.getAttribute("data-edit")]; if (!b) return; $("#vb-name").value = b.name; $("#vb-color").value = b.color; $("#vb-hex").value = b.color; $("#vb-label").value = b.label; paint(); $("#vb-name").focus(); scrollTo(0, 0); }));
+		$$("[data-revoke-badge]", main).forEach((btn) => (btn.onclick = () => { const name = btn.getAttribute("data-revoke-badge"); if (!confirm("Take the builder badge from @" + name + "?")) return; act(() => api("builderRevoke", { name }), "Badge revoked.").then(() => route("builder")); }));
 	},
 
 	async danger(main) {

@@ -61,15 +61,20 @@ export const shownVerifiedType = (u: User) => (checkHidden(u) ? null : u.verifie
 // badge, as on X, even without a badge of their own, unless the instance
 // switched that off (Settings: affiliate_checkmarks).
 export const affiliateChecked = (u: User) => !!u.org && feature("affiliate_checkmarks");
-export const isVerified = (u: User) => !checkHidden(u) && (u.verified_type !== null || affiliateChecked(u));
+// a gifted Verification Builder checkmark counts as verified on its own:
+// the client draws the seal, and badges.ts recolours it to the gift colour
+export const isVerified = (u: User) => !checkHidden(u) && (u.verified_type !== null || affiliateChecked(u) || !!u.builder_badge);
 // a business or government badge: what makes an account an organisation on
 // its own, and gives it a square picture
 export const hasOrgBadge = (u: User) => u.verified_type === "business" || u.verified_type === "government";
 // a business account to X: an organisation badge, or anyone with affiliates
 // (isOrganizationSql in users.ts is the same rule in SQL)
 export const isOrganization = (u: User) => hasOrgBadge(u) || !!u.affiliates;
-// "Verified since": an affiliate's date of joining its organisation, else when the badge was given
-export const verifiedSince = (u: User): Date | null => (affiliateChecked(u) && u.org?.since ? new Date(u.org.since) : u.verified_at ? new Date(u.verified_at) : null);
+// "Verified since": a builder badge's gift date (it takes precedence, like
+// its text does), an affiliate's date of joining its organisation, else
+// when the badge was given
+export const verifiedSince = (u: User): Date | null =>
+	u.builder_badge ? new Date(u.builder_badge.granted_at) : affiliateChecked(u) && u.org?.since ? new Date(u.org.since) : u.verified_at ? new Date(u.verified_at) : null;
 
 // X has two globes: "badged" (blue) and "moderator" (yellow). Approvers get the
 // yellow one; translator moderators the same, which badges.ts colours gold.
@@ -81,10 +86,44 @@ export const pictureShape = (u: User) => (hasOrgBadge(u) ? "Square" : "Circle");
 // The sheet a checkmark opens: why the account wears it, and since when. The
 // client draws the organisation's row itself from the badge label. Entity
 // offsets count code points; x.com links stay inside the app.
+// a builder badge's text, with its @handles linked the way the affiliate
+// line links the organisation's
+function builderLabelParts(label: string): (string | { text: string; url: string })[] {
+	const parts: (string | { text: string; url: string })[] = [];
+	let last = 0;
+	for (const m of label.matchAll(/@([A-Za-z0-9_]{1,50})/g)) {
+		if (m.index > last) parts.push(label.slice(last, m.index));
+		parts.push({ text: m[0], url: `${PUBLIC_ORIGIN}/${m[1]}` });
+		last = m.index + m[0].length;
+	}
+	if (last < label.length) parts.push(label.slice(last));
+	return parts;
+}
+
 function verificationInfo(u: User) {
 	if (!isVerified(u)) return { is_identity_verified: false };
 	const instance = settings().instance_name;
 	const type = shownVerifiedType(u);
+	// a gifted builder badge's own text is the whole sheet: the granter
+	// wrote what it says, so no stock line and no "Learn more" is added
+	if (u.builder_badge) {
+		let text = "";
+		const entities = [];
+		for (const p of builderLabelParts(u.builder_badge.label)) {
+			if (typeof p === "string") {
+				text += p;
+				continue;
+			}
+			const from = [...text].length;
+			text += p.text;
+			entities.push({ from_index: from, to_index: [...text].length, ref: { url: p.url, url_type: "ExternalUrl" } });
+		}
+		const since = verifiedSince(u);
+		return {
+			is_identity_verified: false,
+			reason: { description: { text, entities }, ...(since ? { verified_since_msec: String(new Date(since).getTime()) } : {}) },
+		};
+	}
 	const parts: (string | { text: string; url: string })[] = u.org && affiliateChecked(u)
 		? ["This account is Premium because it’s an affiliate of ", { text: `@${u.org.screen_name}`, url: `${PUBLIC_ORIGIN}/${u.org.screen_name}` }, ` on ${instance}. `]
 		: type === "business"

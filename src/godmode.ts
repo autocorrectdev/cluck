@@ -50,6 +50,24 @@ const god = (viewer: Viewer | null): Viewer => {
 	return viewer!;
 };
 
+// ------------------------------------------------- verification builder
+
+// a builder badge's colour is a plain hex value, its text 1–200
+// characters (builder_badges in schema.sql holds the same limits)
+export const BUILDER_LABEL_MAX = 200;
+
+export function cleanBuilderColor(raw: unknown): string {
+	const color = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+	if (!/^#[0-9a-f]{6}$/.test(color)) fail("The badge colour is a hex value like #14b8a6.");
+	return color;
+}
+
+export function cleanBuilderLabel(raw: unknown): string {
+	const label = typeof raw === "string" ? raw.trim() : "";
+	if (!label || [...label].length > BUILDER_LABEL_MAX) fail(`The badge text is 1–${BUILDER_LABEL_MAX} characters.`);
+	return label;
+}
+
 export const isGodmodeId = async (userId: string): Promise<boolean> => {
 	const [u] = await sql`select screen_name from users where id = ${userId}::bigint and instance is null`;
 	return !!u && superadminNameHere(u.screen_name);
@@ -942,6 +960,45 @@ Object.assign(portalActions, {
 		return { ok: true };
 	},
 
+	// the Verification Builder: gift any local account a checkmark in a
+	// colour and with a sheet text of the granter's choosing (the
+	// verification_builder power; the root holds it by the floor, its
+	// scope starts at root like avatar_gift's). One badge per account —
+	// granting again edits it. The root is never a target: it already
+	// has every mark there is.
+	builderList: async () => {
+		const rows = await sql`select bb.color, bb.label, bb.created_at, bb.updated_at, u.screen_name, u.name as display_name, g.screen_name as granted_by
+			from builder_badges bb join users u on u.id = bb.user_id left join users g on g.id = bb.granted_by
+			order by bb.created_at`;
+		return {
+			badges: rows.map((r: any) => ({ name: r.screen_name, display_name: r.display_name, color: r.color, label: r.label, granted_by: r.granted_by, created_at: r.created_at, updated_at: r.updated_at })),
+		};
+	},
+	builderGrant: async (viewer, b) => {
+		const name = String(b.name ?? "").trim().replace(/^@/, "").toLowerCase();
+		if (!name) fail("Name an account.");
+		if (isRootName(name)) fail("The root account can't be given a badge — it already has every mark.");
+		const [u] = await sql`select id::text from users where lower(screen_name) = ${name} and instance is null`;
+		if (!u) fail("No local account goes by that handle.");
+		const color = cleanBuilderColor(b.color);
+		const label = cleanBuilderLabel(b.label);
+		const [existing] = await sql`select user_id from builder_badges where user_id = ${u.id}::bigint`;
+		await sql`insert into builder_badges (user_id, color, label, granted_by)
+			values (${u.id}::bigint, ${color}, ${label}, ${viewer.id}::bigint)
+			on conflict (user_id) do update set color = excluded.color, label = excluded.label, granted_by = excluded.granted_by, updated_at = now()`;
+		await auditRow(viewer.id, existing ? "godmode_builder_badge_update" : "godmode_builder_badge_grant", String(u.id), { account: name, color, label });
+		return { ok: true, updated: !!existing };
+	},
+	builderRevoke: async (viewer, b) => {
+		const name = String(b.name ?? "").trim().replace(/^@/, "").toLowerCase();
+		const [u] = await sql`select id::text from users where lower(screen_name) = ${name} and instance is null`;
+		if (!u) fail("No local account goes by that handle.");
+		const gone = await sql`delete from builder_badges where user_id = ${u.id}::bigint returning color, label`;
+		if (!gone.length) fail("That account has no builder badge.");
+		await auditRow(viewer.id, "godmode_builder_badge_revoke", String(u.id), { account: name, color: gone[0].color, label: gone[0].label });
+		return { ok: true };
+	},
+
 	// the permissions registry: global scopes and per-member overrides,
 	// the root's alone to change (the root's own access is the floor and
 	// is never in question, so it isn't a row here)
@@ -1238,6 +1295,7 @@ const POWER_OF: Record<string, GodmodePower> = {
 	defaultStyle: "post_style", setDefaultStyle: "post_style", myPosts: "post_style", restylePost: "post_style",
 	profileStyle: "profile_style", setProfileStyle: "profile_style",
 	avatarGift: "avatar_gift", setAvatarGift: "avatar_gift",
+	builderList: "verification_builder", builderGrant: "verification_builder", builderRevoke: "verification_builder",
 	managedList: "managed", managedCreate: "managed", managedResetPassword: "managed", managedDelete: "managed", openManaged: "managed",
 	sessions: "sessions", revokeSession: "sessions", revokeOtherSessions: "sessions",
 	setMood: "mood", setMaintenance: "maintenance", mood: "mood",

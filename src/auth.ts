@@ -25,6 +25,9 @@ export type User = {
 	pronouns?: string | null;
 	// custom badges in order (admin panel); see badgeList in model.ts
 	badges?: { id: string; name: string }[];
+	// a gifted checkmark from the Verification Builder (godmode.ts): the
+	// seal's colour and the text its verification sheet carries
+	builder_badge?: { color: string; label: string; granted_at: string } | null;
 	remote_badges?: { name: string; url: string }[];
 	// see schema.sql: active, restricted, limited or suspended
 	status?: "active" | "restricted" | "limited" | "suspended";
