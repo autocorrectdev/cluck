@@ -146,10 +146,11 @@ export async function menuLinks(userId: string): Promise<MenuLink[]> {
 	if (u?.org) links.push({ href: "/ads-manager", text: "Ads Manager", description: "Campaigns, performance and billing for your organisation's ads.", icon: MEGAPHONE, viewBox: "0 -960 960 960", where: "both" });
 	links.push({ href: "/giveaways", text: "Giveaways", description: "Catch a giveaway and win Equicoins.", icon: MONEY_ICON, where: "both" });
 	// Sports and Betting are side-bar entries (where "nav"), like
-	// Equicoins above: the side bar is the client's drawer on a phone,
-	// so that's where mobile users actually navigate — the More menu
-	// copies (their old "both") never reached them there. One surface
-	// each, no duplicates.
+	// Equicoins above. On a phone the side bar isn't in the layout at
+	// all — navigation there is the drawer the avatar opens — so
+	// TIDY_SCRIPT's drawerLinks puts the same entries in the drawer
+	// (the More menu copies, their old "both", never reached either
+	// surface there). One surface per layout, no duplicates.
 	links.push({ href: "/sports", text: "Sports", description: "The league: standings, matches and player profiles.", icon: STATS, where: "nav" });
 	links.push({ href: "/betting", text: "Betting", description: "Bet Equicoins on league matches.", icon: MONEY_ICON, iconOn: MONEY_ICON_FILLED, where: "nav" });
 	if (u?.gold) links.push({ href: "/account/decor", text: "Profile decor", description: "Dress your profile with a theme, background and avatar frame from Steam.", icon: PALETTE, viewBox: "0 -960 960 960", where: "settings" });
@@ -539,7 +540,7 @@ export const TIDY_SCRIPT = `(function(){
 		// the bar shows labels only when it is wide; a copy made the other way is made again
 		var shape=tpl.innerText.trim()?"wide":"narrow";
 		items.forEach(function(l){
-			var a=nav.querySelector('a[data-xitter-nav="'+l.href+'"]');
+			var a=nav.querySelector('a[data-xitter-nav="'+l.href+'"]:not([data-xitter-drawer])');
 			if(a&&a.getAttribute("data-shape")!==shape){a.remove();a=null}
 			if(!a){
 				a=tpl.cloneNode(true);
@@ -563,6 +564,52 @@ export const TIDY_SCRIPT = `(function(){
 			var icon=a.querySelector("svg path"),d=on&&l.iconOn||l.icon;
 			if(icon&&icon.getAttribute("d")!==d)icon.setAttribute("d",d);
 			[].forEach.call(a.querySelectorAll("span"),function(n){var w=on?"700":"400";if(n.style.fontWeight!==w)n.style.fontWeight=w});
+		});
+	}
+	// the phone layout's navigation: the drawer the avatar opens. It
+	// renders the same entries as the side bar (Profile, Bookmarks,
+	// Lists) in a list outside the header's nav, and only while it is
+	// open — tidy() runs on every document change, so this lands the
+	// moment it opens, and again if the client throws the drawer away
+	// and rebuilds it. The side bar's entries are cloned from the
+	// drawer's own Profile entry (its Bookmarks entry if Profile's
+	// testid ever moves), marked as the drawer's so navLinks never
+	// adopts them, and never added twice to the same drawer. Any
+	// shape this doesn't recognise and it quietly does nothing.
+	function drawerLinks(){
+		var items=(T.links||[]).filter(function(l){return l.where==="nav"});
+		if(!items.length)return;
+		var side=document.querySelector('header[role="banner"] nav');
+		var tpl=null,cands=document.querySelectorAll('a[data-testid="AppTabBar_Profile_Link"]');
+		for(var i=0;i<cands.length&&!tpl;i++)if(!(side&&side.contains(cands[i])))tpl=cands[i];
+		if(!tpl){cands=document.querySelectorAll('a[href="/i/bookmarks"]');for(var j=0;j<cands.length&&!tpl;j++)if(!(side&&side.contains(cands[j])))tpl=cands[j];}
+		if(!tpl||!tpl.parentNode)return;
+		// an entry alone in a row wrapper (the menus' shape) takes the
+		// wrapper along, so the copies stack as rows of their own
+		// instead of sharing the template's row
+		var wrap=tpl.parentNode.children.length===1&&tpl.parentNode.parentNode?tpl.parentNode:null;
+		var host=wrap||tpl,box=host.parentNode;
+		if(!box)return;
+		items.forEach(function(l){
+			if(box.querySelector('a[data-xitter-nav="'+l.href+'"]'))return;
+			var a;
+			if(wrap){
+				var w=wrap.cloneNode(true);
+				a=w.querySelector("a");
+				if(!a)return;
+				box.insertBefore(w,wrap);
+			}else{
+				a=tpl.cloneNode(true);
+				box.insertBefore(a,tpl);
+			}
+			a.removeAttribute("data-testid");a.removeAttribute("aria-current");
+			a.setAttribute("data-xitter-nav",l.href);a.setAttribute("data-xitter-drawer","");
+			a.setAttribute("aria-label",l.text);
+			leave(a,l.href);
+			var label=[].find.call(a.querySelectorAll("span"),function(n){return !n.childElementCount&&n.textContent.trim()});
+			if(label)label.textContent=l.text;
+			var svg=a.querySelector("svg"),path=svg&&svg.querySelector("path");
+			if(path){[].slice.call(svg.querySelectorAll("path")).slice(1).forEach(function(p){p.remove()});path.removeAttribute("fill-rule");path.removeAttribute("clip-rule");path.setAttribute("d",l.icon);if(l.viewBox)svg.setAttribute("viewBox",l.viewBox)}
 		});
 	}
 	// Settings > Xitter settings (patch.ts) lists our pages. Only while the
@@ -656,6 +703,7 @@ export const TIDY_SCRIPT = `(function(){
 		footer();
 		menuLinks();
 		navLinks();
+		drawerLinks();
 		accountRows();
 		twoFactorRow();
 		navWidth();

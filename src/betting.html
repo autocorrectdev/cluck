@@ -349,8 +349,16 @@ function slipPreview(ev) {
 	if (!stake || stake <= 0) { pay.textContent = ""; return; }
 	const side = centsOf(ev, SLIP.outcome);
 	const poolTotal = (ev.pool && ev.pool.total) || 0;
-	const est = Math.floor(((poolTotal + stake) * stake) / (side + stake));
-	pay.textContent = "Payout if right ≈ " + usd(est) + " (" + (est / stake).toFixed(2) + "x) · estimate — the pool moves until close";
+	if (side <= 0) {
+		// no money on this side yet: the split would divide the whole
+		// pool by this stake alone and print an astronomical multiplier
+		// that means nothing — the honest preview is that the payout
+		// rides on who else is in the pool by close
+		pay.textContent = "Payout if right — no bets on this side yet, so it depends on the pool at close";
+	} else {
+		const est = Math.floor(((poolTotal + stake) * stake) / (side + stake));
+		pay.textContent = "Payout if right ≈ " + usd(est) + " (" + (est / stake).toFixed(2) + "x) · estimate — the pool moves until close";
+	}
 	if (err && stake > S.data.balance) err.textContent = "That's more than your balance.";
 	else if (err && err.textContent.startsWith("That's more")) err.textContent = "";
 }

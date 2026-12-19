@@ -14,7 +14,7 @@ import { newId } from "./ids";
 import { linksIn } from "./links";
 import { absolute } from "./media";
 import { avatarUrl, checkHidden } from "./model";
-import { feature, hasBlockedPhrase, settings } from "./settings";
+import { feature, hasBlockedPhrase, setSetting, settings } from "./settings";
 import { MONEY_ICON } from "./tidy";
 import { isPeer } from "./federation";
 
@@ -211,36 +211,74 @@ export const unlimitedBalance = hasUnlimitedMoney;
 
 // The league escrow account: a system account that holds every live
 // bet stake and league seed while its market is unsettled (league.ts
-// moves the money through it). It is not a login account — its
-// password hash is the impossible "!" the federation code gives
+// moves the money through it). It is not a login account — it is made
+// with the impossible "!" password hash the federation code gives
 // accounts that can't sign in, and it is suspended, so it can't be
 // found, followed or paid like a person — it exists so the money
 // ledger itself is the pools' trail: stakes move bettor → escrow at
 // placement, escrow → winners at settlement, escrow → bettor on a
 // void, and its balance is always exactly the open stakes plus the
 // active seeds. Made on first use; a real account that already owns
-// the name is never hijacked (the "!" hash is the marker).
+// the name is never hijacked.
+//
+// The account's identity is its id, recorded in the instance settings
+// (escrow_account_id) when the account is made or adopted. The "!"
+// hash alone used to be the marker, but the account can be signed
+// into as (godmode) and given a real password there, and the day its
+// hash changed every league flow read it as a stranger's account and
+// refused to run. A recorded id whose account is still named escrow
+// is the escrow account whatever its hash says; the hash marker now
+// only decides adoption — an unrecorded account named escrow is taken
+// as the system account while its hash is "!", and never when it
+// isn't, so a real account that owns the name stays protected.
+const recordedEscrowId = (): string | null => {
+	const v = settings().escrow_account_id;
+	return typeof v === "string" && /^\d+$/.test(v) ? v : null;
+};
 export async function escrowAccount(db: typeof sql = sql): Promise<string> {
+	const recorded = recordedEscrowId();
+	if (recorded) {
+		const [byId] = await db`select id::text from users where id = ${recorded}::bigint and lower(screen_name) = 'escrow' and instance is null`;
+		if (byId) return byId.id as string;
+		// the recorded account is gone, or no longer named escrow:
+		// fall through, re-derive from the name and re-record below
+	}
 	const [found] = await db`select id::text, password_hash from users where lower(screen_name) = 'escrow' and instance is null`;
 	if (found) {
 		if (found.password_hash !== "!") throw new MoneyError("The @escrow name belongs to a real account, so league money can't run through it.");
+		// adopt the unrecorded system account: record its id, and see
+		// its wallet exists at zero (the creation path's rule), so a
+		// later ensureWallet can't hand it the sign-up grant
+		await setSetting("escrow_account_id", found.id as string);
+		await db`insert into money_wallets (user_id, balance_cents) values (${found.id}::bigint, 0) on conflict (user_id) do nothing`;
 		return found.id as string;
 	}
 	const id = newId();
 	await db`insert into users (id, screen_name, name, password_hash, status) values (${id}::bigint, 'escrow', 'Betting escrow', '!', 'suspended')
 		on conflict do nothing`;
-	const [row] = await db`select id::text from users where lower(screen_name) = 'escrow' and instance is null`;
+	const [row] = await db`select id::text, password_hash from users where lower(screen_name) = 'escrow' and instance is null`;
 	if (!row) throw new MoneyError("The escrow account couldn't be made.");
+	// the row that owns the name isn't the one just made with the
+	// marker hash: a real account registered it in the meantime
+	if (row.password_hash !== "!") throw new MoneyError("The @escrow name belongs to a real account, so league money can't run through it.");
 	// its wallet starts at zero, not at the sign-up grant ensureWallet
 	// hands out: the escrow balance must always equal the live holds
 	await db`insert into money_wallets (user_id, balance_cents) values (${row.id}::bigint, 0) on conflict (user_id) do nothing`;
+	await setSetting("escrow_account_id", row.id as string);
 	return row.id as string;
 }
 
 // The escrow account's id when it exists, without making it — for
 // read paths that leave it out, like the richest-holders rankings
-// (its balance is everyone's stakes in transit, not wealth).
+// (its balance is everyone's stakes in transit, not wealth). The
+// same identity as escrowAccount: the recorded id first, then the
+// name-and-marker-hash lookup for an account never recorded.
 export async function escrowAccountId(): Promise<string | null> {
+	const recorded = recordedEscrowId();
+	if (recorded) {
+		const [byId] = await sql`select id::text from users where id = ${recorded}::bigint and lower(screen_name) = 'escrow' and instance is null`;
+		if (byId) return byId.id as string;
+	}
 	const [row] = await sql`select id::text from users where lower(screen_name) = 'escrow' and instance is null and password_hash = '!'`;
 	return (row?.id as string) ?? null;
 }
