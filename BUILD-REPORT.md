@@ -3072,3 +3072,142 @@ screen, so that steer needed no change.
   on the real Equicoins page; Sports/Betting in the phone drawer;
   and the seeded-pool numbers on a live match. First live checks
   are in the README.
+
+## Mobile nav drawer, durable escrow identity, honest empty-side estimate (Dec 19)
+
+One package (commit `07934d3`, payload = the diff from `c990b53`):
+three fixes cole hit live the same day — Sports/Betting missing
+from the phone's navigation, all league betting refused by the
+escrow marker check, and a custom event's empty side previewing a
+272589x payout on an $11 bet.
+
+### Mobile nav: the drawer gets the side bar's entries
+
+Root cause, read out of src/tidy.ts: TIDY_SCRIPT's `navLinks()`
+injects the `where: "nav"` links by cloning
+`a[data-testid="AppTabBar_Profile_Link"]` inside
+`header[role="banner"] nav` — the desktop side bar. A phone's
+layout has no such bar, the template lookup comes back empty, and
+the function silently returns; the league-pots build's claim that
+"nav" reached the mobile drawer was never true in the code.
+
+Fix: a sibling `drawerLinks()` in TIDY_SCRIPT, called from `tidy()`
+right after `navLinks()`. It finds the drawer's own Profile entry —
+an `AppTabBar_Profile_Link` NOT inside the side bar's nav — or,
+failing that, a Bookmarks anchor outside the side bar, and clones
+the same nav items in before it, reusing the link data, icons and
+`leave()` wiring (so /sports and /betting still full-load via
+TOPNAV_SCRIPT's TOP list). An entry alone in a row wrapper takes
+the wrapper along (the menus' shape), so copies stack as their own
+rows. Clones are marked `data-xitter-drawer`; `navLinks`' existing-
+entry lookup now ignores drawer-marked copies, so the two paths
+can't adopt each other's work, and each drawer gets each entry at
+most once no matter how often tidy() runs. The drawer only exists
+in the DOM while open; tidy() runs on every mutation, so the
+injection lands when it opens and re-lands if the client rebuilds
+it. Any unrecognised shape and the function quietly does nothing —
+no throw, no half-injected drawer. The stale comment in
+`menuLinks()` that claimed the side bar "is the client's drawer on
+a phone" was corrected.
+
+### Escrow: identity by recorded id, not by password hash
+
+`escrowAccount()` recognised the league escrow account by
+screen_name 'escrow' + `password_hash === "!"`. On the live
+instance the account was signed into as (godmode) and its profile
+picture changed; a real password hash replaced the "!" at some
+point in that life, so the check threw "The @escrow name belongs
+to a real account, so league money can't run through it." and
+every league money flow stopped.
+
+Fix (src/money.ts, src/settings.ts): a new instance setting,
+`escrow_account_id`, records the account's id when it is made or
+adopted, and that record is the identity from then on:
+
+- a recorded id whose account is still named escrow IS the escrow
+  account, whatever its hash says — the live failure, fixed;
+- no record + an account named escrow with hash "!": adopted (id
+  recorded, zero wallet ensured) — the migration path for the live
+  install once its hash is set back to "!" one time (the README
+  carries the one psql command);
+- no record + an account named escrow with any other hash: the
+  existing refusal, unchanged — a real account is never hijacked;
+- no account named escrow: created as before (hash "!", suspended,
+  zero wallet), id recorded. The creation path also gained the
+  hash check on the re-selected row, so an account that registers
+  the name mid-creation is refused rather than adopted.
+
+`escrowAccountId()` (the rankings-exclusion read path) uses the
+same identity: recorded id first, then the old name+"!" lookup.
+Recording goes through `setSetting`, so it survives restarts via
+the settings table and updates the in-memory settings at once; a
+record left dangling by a rolled-back creation falls through to
+the name rules and re-records, by construction of the lookup
+order. Settlement, pools and wallet mechanics are untouched.
+
+### Empty-side payout estimate: say it depends on the pool
+
+`slipPreview` in src/betting.html (the one preview shared by the
+desktop slip and the mobile pay page) computed
+`(poolTotal + stake) * stake / (side + stake)` unconditionally;
+with `side = 0` that returns the whole pool for any stake — the
+$11 bet on the empty "Yes" side of a ~$3M pool previewed
+"$2,998,481.58 (272589.23x)". With no stakes on the chosen side
+the line now reads "Payout if right — no bets on this side yet,
+so it depends on the pool at close". Staked sides preview exactly
+as before; league-math's `estimatePayout` and all settlement math
+are unchanged (the estimate function was always honest math — the
+dishonesty was presenting it as a multiplier on an empty side).
+
+### Tests
+
+- Unit suite: 528 pass / 6 skip / 2 fail against the 521/6/2
+  baseline (the 2 fails are the pre-existing oauth-metadata ones).
+  New: `scripts/test-mobile-nav.ts` (4 tests — drawerLinks
+  extracted from TIDY_SCRIPT as shipped and executed against
+  linkedom documents: row-wrapped drawer, bare-anchor drawer,
+  desktop-only document left alone, Bookmarks fallback template;
+  dedupe on a second run asserted) and
+  `scripts/test-league-estimate.ts` (3 tests — the shipped
+  slipPreview executed with stubbed helpers: the reported empty-
+  side case, a staked side's unchanged "$35.75 (3.25x)", empty
+  amount).
+- New DB harness `scripts/test-league-escrow-db.ts` (scratch
+  PostgreSQL 16): 6/6 — fresh creation (marker hash, suspended,
+  zero wallet, id recorded and surviving a settings reload);
+  recorded id surviving a real password hash, via both
+  escrowAccount and escrowAccountId; adoption of an unrecorded
+  marker-hash account inside a transaction, the way league flows
+  call it; an unrecorded real-hash account refused with the
+  existing MoneyError and invisible to escrowAccountId; restoring
+  "!" re-adopting the same account.
+- Neighbouring suites re-run against the same scratch server:
+  test-league-pots-db.ts 44/44 (the escrow invariant — balance =
+  open stakes + active seeds — asserted throughout),
+  test-league-markets-db.ts 11/11, and test-money-api,
+  test-money-move, test-money-shop all pass (each after the
+  migrate-first step those suites expect).
+
+### Verification of the test-run (Dec 19, mobile-nav-fix package)
+
+- Update script test-run in a throwaway worktree at `c990b53`
+  (the HEAD cole's install applies onto, node_modules symlinked
+  in): exit 0, the script's own bundle check passed, parse check
+  passed (13 scripts: the 10 console pages' inline scripts plus
+  the badges, tidy and theme page scripts), all 7 payload files
+  byte-identical to HEAD `07934d3`, NEW-FILES.txt lists exactly
+  the three new test scripts, and the 4 pre-existing files were
+  backed up under `backups/mobile-nav-fix-<timestamp>/`. A second
+  run with the checks forced to fail (no node_modules, no docker)
+  rolled back cleanly: exit 1, new files removed, no tracked file
+  modified. betting.html's inline script also passes
+  `node --check`. Package: `update-cluck-mobile-nav-fix.sh`,
+  305,555 bytes — in `~/workspace/your_files/cluck-mobile-nav-fix/`,
+  under the 10 MB upload cap, alongside README-mobile-nav-fix.txt.
+- Not proven until cole's live install: the drawer entries in the
+  real client on his phone (the drawer exists only there — the
+  harness proves the injection logic against both known drawer
+  shapes, not the live DOM); the adoption round trip on the live
+  database after he sets the hash back to "!" once; and the
+  empty-side line on the real pay page. First live checks are in
+  the README.
