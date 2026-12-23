@@ -881,7 +881,23 @@ const RENDER = {
 		const s = await api("cluckUpdateStatus");
 		const last = s.last;
 		const stateText = { pending: "Waiting for the updater (it checks about once a minute)", running: "Running now", done: "Done", failed: "Failed" };
-		main.innerHTML = "<h1>Cluck updates</h1>" +
+		const rel = s.release || {};
+		const relBox = '<div class="box" style="margin-bottom:16px"><h2>Updates from GitHub</h2>' +
+			'<p class="small dim">This instance runs Cluck ' + esc(rel.current || "?") + ". Published releases live in " + esc(rel.repo || "autocorrectdev/cluck") + " on GitHub." + (rel.checked_at ? " Last checked " + esc(when(rel.checked_at)) + "." : "") + "</p>" +
+			(rel.error ? '<p class="small">The last check failed: ' + esc(rel.error) + "</p>" : "") +
+			(!rel.latest ? '<p class="small dim">No check has come back yet.</p>' :
+				rel.applied ? '<p class="small">Update to ' + esc(rel.latest.tag) + " sent by @" + esc(rel.applied.by) + " via " + esc(rel.applied.via) + (rel.request_pending ? ". The request is waiting for the updater service, which picks it up within about a minute when it is running." : ".") + "</p>" :
+				!rel.newer ? '<p class="small">You are up to date — ' + esc(rel.latest.tag) + " is the newest release.</p>" :
+				rel.dismissed ? '<p class="small">You said not now to ' + esc(rel.latest.tag) + " (@" + esc(rel.dismissed.by) + ", " + esc(when(rel.dismissed.at)) + "). It will be offered again when a newer release is published — or send it anyway below.</p>" :
+				'<p class="small"><b>A new release is published: ' + esc(rel.latest.tag) + (rel.latest.name && rel.latest.name !== rel.latest.tag ? " — " + esc(rel.latest.name) : "") + "</b>" + (rel.latest.published_at ? " · published " + esc(when(rel.latest.published_at)) : "") + "</p>" +
+				(rel.latest.notes ? '<pre style="white-space:pre-wrap;max-height:200px;overflow:auto">' + esc(rel.latest.notes) + "</pre>" : "")) +
+			(rel.latest ? '<p class="small"><a href="' + esc(rel.latest.url) + '" target="_blank" rel="noopener">See the release on GitHub</a></p>' : "") +
+			'<div class="row"><button class="btn" id="cu-check">Check now</button>' +
+			(rel.latest && rel.newer && !rel.applied ? (s.superadmin ? '<button class="btn primary" id="cu-apply">Send this update</button>' : "") + (rel.dismissed ? "" : '<button class="btn" id="cu-dismiss">Not now</button>') : "") +
+			"</div>" +
+			(rel.latest && rel.newer && !rel.applied && !s.superadmin ? '<p class="small dim">Only a superadmin can send an update to the server.</p>' : "") +
+			'<p class="small dim">Sending hands the release to this instance\'s update path: the panel self-update when it is on, otherwise a request the updater service picks up — it pulls the checkout on the host and rebuilds the app.</p></div>';
+		main.innerHTML = "<h1>Cluck updates</h1>" + relBox +
 			'<p class="dim">Drop a shell script (.sh) here and it runs in the checkout on the host — the folder this stack was started from — then the app rebuilds itself. The script runs with that folder as its working directory and can change anything in it, so this page is superadmin-only: a script here is the same trust as running it by hand on the server.</p>' +
 			(!s.runs.length && !last ? '<div class="box" style="margin-bottom:16px"><p>Nothing has run yet. Scripts only run while the stack is started with the updater switched on: <span class="code">docker compose --profile updater up -d</span> on the server. Without it, a script you send just waits here.</p></div>' : "") +
 			(last ? '<div class="box" style="margin-bottom:16px"><h2>' + esc(last.file) + '</h2><p class="small dim">' + esc(stateText[last.state] || last.state) + (last.by ? " · sent by @" + esc(last.by) : "") + (last.exit_code != null ? " · exit code " + last.exit_code : "") + (last.head ? " · now at commit " + esc(last.head) : "") + (last.finished_at ? " · finished " + esc(when(last.finished_at)) : "") + '</p>' +
@@ -894,6 +910,12 @@ const RENDER = {
 			: '<div class="box"><p>Only a superadmin can send a script. You can watch runs here, but sending is theirs.</p></div>');
 		const refresh = $("#cu-refresh");
 		if (refresh) refresh.onclick = () => route();
+		const cuCheck = $("#cu-check");
+		if (cuCheck) cuCheck.onclick = () => act(() => api("checkReleaseUpdate"), "Checked").then(route);
+		const cuDismiss = $("#cu-dismiss");
+		if (cuDismiss) cuDismiss.onclick = () => act(() => api("dismissReleaseUpdate"), "Noted — it will be offered again when a newer release is published").then(route);
+		const cuApply = $("#cu-apply");
+		if (cuApply) cuApply.onclick = async () => { if (!(await ask("Send the " + (rel.latest ? rel.latest.tag : "new") + " update to this server? The app rebuilds and restarts."))) return; act(() => api("applyReleaseUpdate"), "Update sent").then(route); };
 		if (last && (last.state === "pending" || last.state === "running")) setTimeout(() => { if (location.hash.startsWith("#cluck-updates")) route(); }, 10000);
 		if (!s.superadmin) return;
 		let content = null, filename = "";

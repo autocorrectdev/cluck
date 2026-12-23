@@ -10,6 +10,7 @@ import { usernameProblem } from "./invites";
 import { formatCents, parseAmount } from "./money";
 import { cancelAuction, createAuction, decideAdminRequest, MarketError } from "./marketplace";
 import { cluckUpdateStatus, queueScript } from "./cluck-updates";
+import { applyReleaseUpdate, checkReleaseUpdate, dismissReleaseUpdate } from "./release-updates";
 import { decideOrgHashflag, orgHashflagQueue, BizError } from "./orgbiz";
 
 const text = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
@@ -228,7 +229,21 @@ export const businessActions: Record<string, Action> = {
 			throw e;
 		}
 	} },
-	cluckUpdateStatus: { role: "admin", run: async (a) => ({ superadmin: !!a.superadmin, ...cluckUpdateStatus() }) },
+	cluckUpdateStatus: { role: "admin", run: async (a) => ({ superadmin: !!a.superadmin, ...cluckUpdateStatus(), release: await checkReleaseUpdate(false) }) },
+	checkReleaseUpdate: { role: "admin", run: async () => ({ release: await checkReleaseUpdate(true) }) },
+	dismissReleaseUpdate: { role: "admin", run: async (a) => {
+		const release = dismissReleaseUpdate(a.screen_name);
+		await audit(a, "cluck_release_dismiss", release.latest?.tag ?? "", {});
+		return { release };
+	} },
+	applyReleaseUpdate: { role: "admin", run: async (a) => {
+		// sending a release is running the repository's code on the host:
+		// superadmins only, like sending a script
+		if (!a.superadmin) throw new AdminError("Only a superadmin can send an update to the server.", 403);
+		const release = await applyReleaseUpdate(a.screen_name);
+		await audit(a, "cluck_release_apply", release.latest?.tag ?? "", { via: release.applied?.via ?? "" });
+		return { release };
+	} },
 	submitCluckScript: { role: "admin", run: async (a, b) => {
 		// a script here is shell code on the host: superadmins only
 		if (!a.superadmin) throw new AdminError("Only a superadmin can run a script on the server.", 403);

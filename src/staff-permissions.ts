@@ -69,7 +69,7 @@ export const PERMISSIONS: Record<string, Permission> = {
 	orgs: { group: "Accounts", label: "Create organisations and manage their affiliates", role: "admin", actions: ["createOrg", "addAffiliate", "removeAffiliate", "setAllowAffiliates"] },
 	support_tickets: { group: "Accounts", label: "See and answer gold organisations' priority support tickets", role: "support", actions: ["supportTickets", "replySupportTicket", "closeSupportTicket"] },
 	handle_marketplace: { group: "Accounts", label: "Run the handle marketplace: listings, requests and sales", role: "admin", actions: ["handleListings", "createHandleListing", "decideHandleRequest"] },
-	cluck_updates: { group: "Instance", label: "See Cluck update scripts and their runs (running one needs a superadmin)", role: "admin", actions: ["cluckUpdateStatus", "submitCluckScript"] },
+	cluck_updates: { group: "Instance", label: "See Cluck update scripts and their runs, and GitHub release updates (sending one needs a superadmin)", role: "admin", actions: ["cluckUpdateStatus", "submitCluckScript", "checkReleaseUpdate", "dismissReleaseUpdate", "applyReleaseUpdate"] },
 	// without it the invite list shows no codes: an open one is a way in while sign-up is by invite
 	invites: { group: "Accounts", label: "See, make and revoke invite codes", role: "admin", actions: ["createInvite", "revokeInvite"] },
 
