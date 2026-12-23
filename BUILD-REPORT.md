@@ -3211,3 +3211,69 @@ dishonesty was presenting it as a multiplier on an empty side).
   database after he sets the hash back to "!" once; and the
   empty-side line on the real pay page. First live checks are in
   the README.
+
+---
+
+# The full build goes public — v2.0.0 "Chick" (Dec 23)
+
+On Dec 23 the owner ordered the complete local build published to the
+public GitHub repository (autocorrectdev/cluck), superseding the Dec 20
+scoping that had kept everything past Business v1 off GitHub. A follow-up
+order the same morning scrubbed his personal config from the pushed tree
+first (below). Godmode and every feature stayed in, at his word.
+
+## What was pushed
+
+- All 42 local commits from the upstream merge base (520775b) to the
+  scrub commit, replayed onto the remote main (which held only v1.0.1)
+  through the GitHub Git Database API — blobs, trees, commits preserving
+  messages, authors and dates — then the ref moved with force=false.
+  Remote tip: 17fc4ff0. Final tree SHA 19980a74, verified identical to
+  the local tree before the ref moved.
+- Release v2.0.0 "Chick" published on the new main:
+  https://github.com/autocorrectdev/cluck/releases/tag/v2.0.0
+  (v1.x "Hatch", v2.x "Chick", v3.x "Pullet", v4.x "Full Roost".)
+
+## The scrub (owner's personal config only)
+
+Removed from the pushed tree, replaced with neutral defaults; the
+running instance keeps its real config:
+
+- compose.yaml: PUBLIC_ORIGIN no longer hardcodes the owner's NAS
+  address — it now comes from the environment with a localhost default.
+- scripts/test-godmode-badge.ts: the badge fixture URL uses
+  cluck.example.com instead of the owner's host.
+- src/schema.sql: league 1 seeds as "League 1" instead of the family's
+  league name; src/sports.html's create-league placeholder, the admin
+  role help, the Sports nav description and the league header comments
+  no longer name the family league. The same phrases were scrubbed from
+  every historical commit that introduced them (including the code
+  fallback name in the first league commit), so they appear in no
+  replayed tree. The README and these notes keep the owner's own
+  published wording about the original instance's league.
+- Nothing else personal was in the tree to remove: a full scan found no
+  personal emails, no tailnet or LAN addresses, no instance-name
+  override (the default is upstream's), and no tokens, keys or
+  passwords anywhere in the tracked files. .env was never tracked.
+- Honest caveat: the NAS address in compose.yaml had already shipped
+  publicly with v1.0.1 on Dec 20, so it still exists in those older
+  commits on GitHub. This push removed it from every new commit and
+  from the current tree; erasing it from the v1.0.1-era history would
+  take a separate history rewrite, which was not ordered.
+
+## The update checker (new in this push)
+
+Admin → Cluck updates gains an "Updates from GitHub" box. The server
+(src/release-updates.ts) asks GitHub for the latest published release of
+autocorrectdev/cluck (CLUCK_RELEASE_REPO overrides), compares its tag
+with the running version and caches the answer in
+data/cluck-release-update.json. A newer release is shown with its notes
+and two choices: "Send this update" (superadmin session required;
+audited) runs the panel self-update when this checkout is an allowed
+git checkout of the repo, otherwise writes the updater request file the
+docker updater service polls — and "Not now" (any admin; audited),
+which records the tag as dismissed so it stops being offered until a
+newer release ships. Tests: scripts/test-release-updates.ts, 8 checks.
+Suite after everything: 536 pass / 6 skip / 2 fail (the 2 fails are the
+pre-existing oauth network tests; the full-tree baseline before the
+feature was 528 / 6 / 2). package.json version is now 2.0.0.
