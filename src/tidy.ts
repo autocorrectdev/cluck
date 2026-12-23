@@ -151,7 +151,7 @@ export async function menuLinks(userId: string): Promise<MenuLink[]> {
 	// TIDY_SCRIPT's drawerLinks puts the same entries in the drawer
 	// (the More menu copies, their old "both", never reached either
 	// surface there). One surface per layout, no duplicates.
-	links.push({ href: "/sports", text: "Sports", description: "The league: standings, matches and player profiles.", icon: STATS, where: "nav" });
+	links.push({ href: "/sports", text: "Sports", description: "League standings, matches and player profiles.", icon: STATS, where: "nav" });
 	links.push({ href: "/betting", text: "Betting", description: "Bet Equicoins on league matches.", icon: MONEY_ICON, iconOn: MONEY_ICON_FILLED, where: "nav" });
 	if (u?.gold) links.push({ href: "/account/decor", text: "Profile decor", description: "Dress your profile with a theme, background and avatar frame from Steam.", icon: PALETTE, viewBox: "0 -960 960 960", where: "settings" });
 	links.push({ href: "/account/post-details", text: "Post details", description: "Show reposts, quotes and likes on a row of their own, as Twitter did.", icon: STATS, where: "settings" });

@@ -180,7 +180,7 @@ async function renderDirectory() {
 	}
 	if (!d.leagues.length) h += '<p class="dim">No leagues yet.</p>';
 	if (d.canCreate) h += '<div class="box"><h3 style="margin-top:0">New league (admins)</h3>' +
-		'<div class="grid2"><div class="field"><label>League name</label><input id="nl-name" placeholder="League 1"></div>' +
+		'<div class="grid2"><div class="field"><label>League name</label><input id="nl-name" placeholder="e.g. Saturday League"></div>' +
 		'<div class="field"><label>Sport (preset or your own)</label><input id="nl-sport" placeholder="Ping Pong" list="sportlist"><datalist id="sportlist"><option value="Ping Pong"></option></datalist></div></div>' +
 		'<button class="btn primary" id="nl-create">Create league</button><p class="dim small">New leagues start public; the league\'s operators can make theirs private in its settings.</p></div>';
 	main.innerHTML = h;

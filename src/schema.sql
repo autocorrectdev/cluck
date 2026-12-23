@@ -2262,7 +2262,7 @@ create table if not exists post_blessings (
 );
 create index if not exists post_blessings_user_idx on post_blessings (user_id);
 
--- the league (league.ts): one private league per instance.
+-- leagues (league.ts): private leagues hosted by the instance.
 -- members is the allowlist (affiliation is resolved in code, not stored);
 -- players is the roster; the ladder is derived from finished matches, so
 -- no ladder table exists. Bets escrow into their match's pool at placement

@@ -1,6 +1,6 @@
 // Leagues: the instance hosts many of them, living on /sports (the
 // Sports tab, a public directory plus each league's pages) and /betting
-// (the Betting tab). The first league is the league.
+// (the Betting tab).
 //
 // Permission model (cole, Dec 13, as amended the same evening):
 // - VIEWING: a league is PUBLIC by default — any signed-in account can

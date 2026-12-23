@@ -1,4 +1,4 @@
-// Pure league math for the league (league.ts holds the
+// Pure league math (league.ts holds the
 // database side). Everything here is side-key based: a "side key" is a
 // player's user id for singles, or a team key ("<id>+<id>", ids sorted) for
 // doubles, so standings, pools and brackets treat both the same way.

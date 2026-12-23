@@ -1625,8 +1625,8 @@ no extension — so it answered 404 "not found" and the dedicated route
 below was unreachable dead code. Every other badge kind works because
 its name fits a servePublic pattern (custom badges) or is a real file
 (flags, globe). PUBLIC_ORIGIN itself is fine
-(`https://cluck.example.com` in compose.yaml, reachable from cole's
-browser; the custom badges that share it render).
+(the instance's own PUBLIC_ORIGIN in compose.yaml, reachable from the
+owner's browser; the custom badges that share it render).
 
 Fix: the godmode-badge route moved above the `/public/` handler, with
 a comment saying why it must sit there. It needs no viewer, so running
