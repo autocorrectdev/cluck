@@ -3277,3 +3277,115 @@ newer release ships. Tests: scripts/test-release-updates.ts, 8 checks.
 Suite after everything: 536 pass / 6 skip / 2 fail (the 2 fails are the
 pre-existing oauth network tests; the full-tree baseline before the
 feature was 528 / 6 / 2). package.json version is now 2.0.0.
+
+# League ballots — v2.1.0 "Chick" (Dec 24)
+
+Cole's order, the day before the Christmas tournament: "add voting
+where you can't vote for yourself and the league can set a lot of
+stuff for it" — plus the follow-up: attach @ tags to each vote and
+each option. A vote window is now a ballot. Local commit `45c857b`;
+nothing here was deployed to the NAS by this build — the instance
+picks it up through the usual update path.
+
+## What a ballot is
+
+The existing vote windows (defs, windows, the def's award at close)
+gained the league's settings, all set when the operator opens one
+(`voteOpen`, commissioner-gated as before):
+
+- **Candidates**: a list of user ids picked from the league's
+  members, validated server-side against `league_members` (at least
+  two, all members). No list = every member is a candidate.
+- **Results visibility**: `live` (counts, percentages and voter tags
+  show while voting runs) or `until_close` (the default, and the old
+  behaviour). The league operator always sees results.
+- **Auto-close**: an optional `closes_at`. A due ballot settles
+  lazily on the next read or vote attempt — the auction lazy-
+  settlement pattern, no scheduler — through the same
+  `finalizeVoteWindowTx` the commissioner's close button uses, so
+  both paths settle identically (and the auto-close is audited).
+
+Schema (idempotent, appended): `league_vote_windows` gains
+`candidates jsonb`, `show_results text` (checked 'live' /
+'until_close'), `closes_at timestamptz`, `winners jsonb`;
+`league_votes` gains `voter_handle text`.
+
+## The rules, enforced server-side
+
+One pure check, `ballotVoteProblem` in league-math.ts, judged in the
+`vote` action from loaded rows:
+
+- members only (the action's `member()` gate, plus the check);
+- **exactly one vote per member** — a second vote is refused with
+  "You've already voted". The old change-my-vote upsert
+  (`on conflict … do update`) is gone; the insert is plain and the
+  (window_id, voter_id) primary key is the backstop;
+- **never for yourself** — choice == voter is refused with "You
+  can't vote for yourself.", and the UI marks your own row instead
+  of offering a button;
+- the choice must be on the ballot (the candidate list, or any
+  member when there's no list);
+- no voting on a closed ballot or past its auto-close time.
+
+Every vote records the voter's handle next to their id
+(`league_votes.voter_handle`, written from the session's
+screen_name), so votes are attributable: results list, under each
+candidate, the @ tags of everyone who voted for them. Options are
+likewise shown by @ (candidate rows carry name + @handle). The
+voter-tag query in dashboardData is scoped to the windows this
+viewer may see results for (`ballotResultsVisible`) — a hidden
+ballot's tags are never in the payload at all.
+
+## Results and ties
+
+Counts and percentages per candidate come from `tallyBallot`.
+Closing records the whole winner set on the window: **a tie at the
+top stays a tie** — every tied candidate is stored in `winners` and
+highlighted as a tied winner, and the def's award goes out only on
+a single outright winner. This replaces the old close, which broke
+ties silently by earliest vote. (Windows closed before this build
+have no `winners`; the payload falls back to the tally for those.)
+
+## UI
+
+The Sports Votes tab is rebuilt: candidate rows (avatar, name, @,
+percentage bar, voter @ tags, a per-row Vote button, "✓ Your vote"
+on your choice, "That's you — you can't vote for yourself." on your
+own row) and an open-a-ballot form for the operator — ballot picker,
+candidate checkboxes from the member list (payload `members` now
+carries ids), the results-visibility select, and an optional
+auto-close datetime. Rows are full-width tap targets; the tournament
+is played on phones.
+
+## Verification
+
+- `bun build src/server.ts --target=bun` passes; sports.html's
+  inline script parses (Bun.Transpiler).
+- `bun run test:unit` — **553 pass / 6 skip / 2 fail**, the 2 fails
+  the pre-existing oauth network tests, against the 536 / 6 / 2
+  v2.0.0 baseline. New: `scripts/test-league-ballots.ts`, 17 checks —
+  the pure rule matrix (self-vote, second vote, non-member, closed /
+  past auto-close, off-ballot choice), the visibility rule, tallies
+  and honest ties, and source pins (the vote insert carries
+  voter_handle and no change-my-vote upsert remains; voteOpen /
+  voteClose stay commissioner-gated; the tag query is scoped to
+  visible windows; the schema columns; the page's @ tags and
+  self-vote note).
+- NOT runtime-tested against a live Postgres — as with every league
+  build here, the SQL follows the established patterns and is
+  bundle/test verified only. First live run is the NAS install;
+  watch the first ballot opened and voted on at the tournament.
+
+## The push
+
+The feature commit was replayed onto remote main through the Git
+Database API (base: remote tip `51f27807`, tree `5feffd08` — verified
+equal to local `2922cdd`'s tree before starting). Replayed code
+commit: `95513db8`, tree `98df70df`, verified equal to the local
+feature tree. This record commit rides on top the same way, then the
+ref moves with force=false. Release **v2.1.0** ("Chick" series)
+published on the new main:
+https://github.com/autocorrectdev/cluck/releases/tag/v2.1.0
+package.json version is now 2.1.0. Scrub: the diff was grepped for
+the owner's addresses, domains, emails and family league name before
+committing — clean; the new code is generic.
