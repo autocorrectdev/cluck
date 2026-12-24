@@ -2653,3 +2653,21 @@ alter table league_bets add column if not exists entry_pct numeric;
 alter table league_bets add column if not exists cashed_out_from bigint references users (id) on delete set null;
 alter table league_bets add column if not exists cash_out_cents bigint;
 alter table league_bets add column if not exists cashed_out_at timestamptz;
+-- ballots (Dec 24): a vote window gains the league's ballot settings —
+-- a candidate list (jsonb array of user ids; null = every league
+-- member is a candidate), a results-visibility setting ('live' shows
+-- counts and voter tags while voting runs, 'until_close' hides them
+-- until the ballot closes; the league itself always sees them), an
+-- optional auto-close time, and the recorded winner set (more than
+-- one id on a tie). A vote records the voter's handle next to their
+-- id, so results can tag who voted for whom by the @ they used.
+alter table league_vote_windows add column if not exists candidates jsonb;
+alter table league_vote_windows add column if not exists show_results text not null default 'until_close';
+alter table league_vote_windows add column if not exists closes_at timestamptz;
+alter table league_vote_windows add column if not exists winners jsonb;
+alter table league_votes add column if not exists voter_handle text;
+do $$ begin
+	if not exists (select 1 from pg_constraint where conname = 'league_vote_windows_show_results_check') then
+		alter table league_vote_windows add constraint league_vote_windows_show_results_check check (show_results in ('live', 'until_close'));
+	end if;
+end $$;

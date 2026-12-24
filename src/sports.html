@@ -69,6 +69,12 @@
 	.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
 	.lcard { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
 	.awimg { width: 40px; height: 40px; border-radius: 8px; object-fit: cover; vertical-align: -12px; margin-right: 6px; }
+	/* ballot candidate rows: full-width tap targets for phones */
+	.cand { border-top: 1px solid var(--line); padding: 10px 0 4px; }
+	.cand.win { border-left: 4px solid var(--gold); padding-left: 10px; }
+	.cand .bar2 { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 8px; }
+	.cand .bar2 i { display: block; height: 100%; background: var(--blue); }
+	.candpick { display: block; padding: 7px 0; font-size: 15px; }
 </style>
 </head>
 <body>
@@ -321,21 +327,44 @@ function tabAwards(d) {
 }
 function tabVotes(d) {
 	let h = "";
-	for (const w of d.votes) {
-		h += '<div class="box"><b>' + esc(w.title) + '</b> <span class="pill">' + w.status + "</span>" +
-			(w.status === "open"
-				? (d.access.member
-					? '<div class="row" style="margin-top:8px"><select id="vote-' + w.id + '">' + d.players.map((p) => '<option value="' + p.key + '"' + (w.myChoice === p.key ? " selected" : "") + ">" + esc(p.nickname || p.name) + "</option>").join("") + '</select><button class="btn" data-vote="' + w.id + '">Vote</button></div><p class="dim small">' + w.totalVotes + " votes in — results show when voting closes.</p>"
-					: '<p class="dim small">' + w.totalVotes + " votes in — members vote here; results show when voting closes.</p>")
-				: "<p>" + (w.results || []).map((r) => esc(r.screen_name) + ": " + r.votes).join(" · ") + "</p>") +
-			(d.access.commissioner && w.status === "open" ? '<button class="btn danger" data-voteclose="' + w.id + '">Close voting & award</button>' : "") + "</div>";
-	}
-	if (!d.votes.length) h += '<p class="dim">No votes yet.</p>';
-	if (d.access.commissioner) h += '<div class="box"><h3 style="margin-top:0">Vote types</h3><p>' +
-		d.voteDefs.map((x) => '<span class="pill">' + esc(x.title) + "</span>").join(" ") + "</p>" +
-		'<div class="row">' + d.voteDefs.map((x) => '<button class="btn" data-voteopen="' + x.id + '">Open “' + esc(x.title) + '” vote</button>').join("") + "</div>" +
-		'<div class="grid2" style="margin-top:12px"><div class="field"><label>New vote type</label><input id="vd-title" placeholder="Best Serve"></div><div class="field"><label>&nbsp;</label><button class="btn" id="vd-create">Create vote type</button></div></div></div>';
+	for (const w of d.votes) h += ballotHtml(w, d);
+	if (!d.votes.length) h += '<p class="dim">No ballots yet.</p>';
+	if (d.access.commissioner) h += '<div class="box"><h3 style="margin-top:0">Open a ballot</h3>' +
+		'<div class="field"><label>Ballot</label><select id="vb-def">' + d.voteDefs.map((x) => '<option value="' + x.id + '">' + esc(x.title) + "</option>").join("") + "</select></div>" +
+		'<div class="field"><label>Candidates — tick who is on the ballot (none ticked = every member)</label>' +
+		d.members.map((m) => '<label class="candpick"><input type="checkbox" class="vb-cand" value="' + m.id + '"> ' + esc(m.name || m.screen_name) + ' <span class="dim">@' + esc(m.screen_name) + "</span></label>").join("") + "</div>" +
+		'<div class="grid2"><div class="field"><label>Results</label><select id="vb-vis"><option value="until_close">Hidden until the ballot closes</option><option value="live">Live — counts and voter tags show as votes come in</option></select></div>' +
+		'<div class="field"><label>Auto-close at (optional)</label><input id="vb-close" type="datetime-local"></div></div>' +
+		'<button class="btn primary" id="vb-open">Open ballot</button>' +
+		'<h3>Vote types</h3><p>' + d.voteDefs.map((x) => '<span class="pill">' + esc(x.title) + "</span>").join(" ") + "</p>" +
+		'<div class="grid2"><div class="field"><label>New vote type</label><input id="vd-title" placeholder="Tournament MVP"></div><div class="field"><label>&nbsp;</label><button class="btn" id="vd-create">Create vote type</button></div></div></div>';
 	return h;
+}
+function ballotHtml(w, d) {
+	let h = '<div class="box"><div class="row"><b style="flex:1">' + esc(w.title) + '</b> <span class="pill">' + w.status + "</span></div>" +
+		'<p class="dim small">' + w.totalVotes + " votes in" +
+		(w.status === "open" && w.closesAt ? " · closes " + new Date(w.closesAt).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "") +
+		(w.status === "open" ? (w.showResults === "live" ? " · results are live" : " · results hidden until close") : "") + "</p>";
+	for (const c of w.candidates) {
+		h += '<div class="cand' + (c.isWinner ? " win" : "") + '"><div class="row">' + avs([c]) +
+			'<span style="flex:1"><b>' + esc(c.nickname || c.name || c.screen_name) + '</b> <span class="dim">@' + esc(c.screen_name) + "</span></span>" +
+			(c.isWinner ? '<span class="pill">🏆 ' + (w.winners.length > 1 ? "Tied winner" : "Winner") + "</span>" : "") + "</div>";
+		if (w.resultsVisible) {
+			h += '<div class="bar2"><i style="width:' + c.pct + '%"></i></div>' +
+				'<p class="dim small" style="margin:2px 0">' + c.votes + " votes · " + c.pct + "%" + (c.voters && c.voters.length ? " · " + c.voters.map((v) => "@" + esc(v)).join(" ") : "") + "</p>";
+		}
+		if (w.status === "open" && d.access.member) {
+			if (w.myChoice === c.id) h += '<p class="small" style="margin:4px 0"><b>✓ Your vote</b></p>';
+			else if (!w.myChoice) h += c.id === d.viewer.id
+				? '<p class="dim small" style="margin:4px 0">That\'s you — you can\'t vote for yourself.</p>'
+				: '<button class="btn" data-vote-cand="' + w.id + '" data-choice="' + c.id + '">Vote for @' + esc(c.screen_name) + "</button>";
+		}
+		h += "</div>";
+	}
+	if (w.status === "closed" && !w.totalVotes) h += '<p class="dim small">No votes were cast.</p>';
+	if (w.status === "open" && !w.resultsVisible) h += '<p class="dim small">Results — and who voted for whom — open up when the ballot closes.</p>';
+	if (d.access.commissioner && w.status === "open") h += '<button class="btn danger" data-voteclose="' + w.id + '">Close ballot &amp; award</button>';
+	return h + "</div>";
 }
 function tabBetting(d) {
 	const canBet = d.access.canBet;
@@ -467,9 +496,15 @@ function bindLeagueTab(tab, d) {
 		};
 	}
 	if (tab === "votes") {
-		document.querySelectorAll("[data-vote]").forEach((b) => b.onclick = async () => { await act(() => api("vote", { windowId: b.dataset.vote, choice: $("#vote-" + b.dataset.vote).value }), "Vote in."); rerender(); });
-		document.querySelectorAll("[data-voteclose]").forEach((b) => b.onclick = async () => { await act(() => api("voteClose", { id: b.dataset.voteclose }), "Voting closed."); rerender(); });
-		document.querySelectorAll("[data-voteopen]").forEach((b) => b.onclick = async () => { await act(() => api("voteOpen", withLid({ defId: b.dataset.voteopen })), "Voting open."); rerender(); });
+		document.querySelectorAll("[data-vote-cand]").forEach((b) => b.onclick = async () => { await act(() => api("vote", { windowId: b.dataset.voteCand, choice: b.dataset.choice }), "Vote in."); rerender(); });
+		document.querySelectorAll("[data-voteclose]").forEach((b) => b.onclick = async () => { await act(() => api("voteClose", { id: b.dataset.voteclose }), "Ballot closed."); rerender(); });
+		const vo = $("#vb-open");
+		if (vo) vo.onclick = async () => {
+			const cands = [...document.querySelectorAll(".vb-cand:checked")].map((x) => x.value);
+			const closeVal = $("#vb-close").value;
+			await act(() => api("voteOpen", withLid({ defId: $("#vb-def").value, candidates: cands, showResults: $("#vb-vis").value, closesAt: closeVal ? new Date(closeVal).toISOString() : null })), "Ballot open.");
+			rerender();
+		};
 		const vc = $("#vd-create");
 		if (vc) vc.onclick = async () => { await act(() => api("voteDefCreate", withLid({ title: H("#vd-title") })), "Vote type created."); rerender(); };
 	}

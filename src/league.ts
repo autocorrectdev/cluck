@@ -37,9 +37,9 @@ import type { Viewer } from "./auth";
 import { sql } from "./db";
 import { newId } from "./ids";
 import {
-	awardImagePath, bettingOpenFor, blendedEntryPct, bracketPlan, BUILTIN_VOTE_DEFS, canGiveAward, canViewLeague, cashOutPrice, cleanLine, commissionerRole, computeStandings, customBetAuto, defaultLeagueName, doublesPartners, eventChartSvg,
+	awardImagePath, ballotResultsVisible, ballotVoteProblem, bettingOpenFor, blendedEntryPct, bracketPlan, BUILTIN_VOTE_DEFS, canGiveAward, canViewLeague, cashOutPrice, cleanLine, commissionerRole, computeStandings, customBetAuto, defaultLeagueName, doublesPartners, eventChartSvg,
 	gameWinner, headToHead, impliedPercents, isHexColor, isLeagueCommissioner, lineOdds, marketKeyOf, matchWinnerSide, nemesisOf, nextSlot, outcomeKey, playerColor, playerStats, poolOdds, poolPayouts, PROPS, propDef, refundOutcomes,
-	replayLadder, resolveAccess, seedPercents, slugVoteKey, sportInfo, splitEvenly, startScore, teamKey, teamMembers, validateGames, woodenSpoon, type SportInfo,
+	replayLadder, resolveAccess, seedPercents, slugVoteKey, sportInfo, splitEvenly, startScore, tallyBallot, teamKey, teamMembers, validateGames, woodenSpoon, type SportInfo,
 	type Access, type GameScore, type ResultRow, type Side,
 } from "./league-math";
 import { accountFor, balanceOf, creditWallet, debitWallet, escrowAccount, feedAccount, MoneyError } from "./money";
@@ -670,6 +670,39 @@ export async function giveAwardTx(tx: Tx, actor: Viewer, input: { leagueId?: str
 			${input.defId ?? null}::bigint, ${input.label}, ${input.note ?? ""}, ${input.tournamentId ?? null}::bigint, ${actor.id}::bigint)`;
 }
 
+// Close a ballot and settle it: the winner set is recorded on the
+// window (every candidate tied at the top — a tie stays a tie), and
+// the def's award goes out only on a single outright winner. Shared
+// by the commissioner's close button and the auto-close below, so
+// both paths settle identically. Idempotent: a window that is no
+// longer open is left alone.
+async function finalizeVoteWindowTx(tx: Tx, w: any, actor: Viewer): Promise<{ winner: string | null; winners: string[] }> {
+	const rows = (await tx`select choice_side, count(*)::int as n from league_votes where window_id = ${w.id}::bigint group by choice_side`) as any[];
+	const tally = tallyBallot(rows.map((r) => ({ side: String(r.choice_side), votes: r.n })));
+	const winner = tally.winners.length === 1 ? tally.winners[0]! : null;
+	await tx`update league_vote_windows set status = 'closed', closed_at = now(), winners = ${JSON.stringify(tally.winners)}::text::jsonb where id = ${w.id}::bigint`;
+	if (winner) {
+		const [def] = await tx`select title from league_vote_defs where id = ${w.def_id}::bigint`;
+		await giveAwardTx(tx, actor, { leagueId: String(w.league_id ?? DEFAULT_LEAGUE_ID), sideKey: winner, label: def?.title ?? w.award, defId: w.def_id ? String(w.def_id) : null, tournamentId: w.tournament_id ? String(w.tournament_id) : null, note: "Voted by the league" });
+	}
+	return { winner, winners: tally.winners };
+}
+
+// Ballots whose auto-close time has passed close themselves the next
+// time anyone looks — the lazy-settlement pattern the auctions use,
+// so no scheduler has to run for a family league.
+async function autoCloseDueBallots(leagueId: string, actor: Viewer): Promise<void> {
+	const due = (await sql`select id from league_vote_windows where league_id = ${leagueId}::bigint and status = 'open' and closes_at is not null and closes_at <= now()`) as any[];
+	for (const d of due) {
+		await sql.begin(async (tx) => {
+			const [w] = await tx`select * from league_vote_windows where id = ${d.id}::bigint for update`;
+			if (!w || w.status !== "open") return;
+			await finalizeVoteWindowTx(tx, w, actor);
+		});
+		await audit(actor, "league_vote_close", String(d.id), { auto: true });
+	}
+}
+
 // --------------------------------------------------------- read data
 
 // The winner market's opening line before any money is in: a
@@ -859,15 +892,27 @@ export async function dashboardData(viewer: Viewer, leagueId: string) {
 	const tournaments = (await sql`select * from league_tournaments where league_id = ${leagueId}::bigint order by id desc limit 20`) as any[];
 	const prizes = (await sql`select p.*, u.screen_name as winner_name from league_prizes p
 		left join users u on u.id = p.winner_user_id where p.league_id = ${leagueId}::bigint order by p.id desc limit 30`) as any[];
+	// ballots past their auto-close time settle themselves on read
+	await autoCloseDueBallots(leagueId, viewer);
+	const memberIds = ((await sql`select user_id::text as id from league_members where league_id = ${leagueId}::bigint`) as { id: string }[]).map((r) => r.id);
 	const windows = (await sql`select w.*, d.title as def_title from league_vote_windows w
 		left join league_vote_defs d on d.id = w.def_id where w.league_id = ${leagueId}::bigint order by w.id desc limit 10`) as any[];
 	const voteDefs = (await sql`select * from league_vote_defs where league_id = ${leagueId}::bigint order by builtin desc, id`) as any[];
 	const myVotes = windows.length && access.member ? (await sql`select window_id::text as w, choice_side from league_votes where voter_id = ${viewer.id}::bigint
 		and window_id = any(${sql.array(windows.map((w) => String(w.id)), "INT8")})`) as any[] : [];
+	const voteCounts = windows.length ? (await sql`select window_id::text as wid, count(*)::int as n from league_votes
+		where window_id = any(${sql.array(windows.map((w) => String(w.id)), "INT8")}) group by window_id`) as any[] : [];
+	// counts and voter tags ship only for windows whose results this
+	// viewer may see; a hidden ballot's tags are never in the payload
+	const visibleBallots = new Set(windows.filter((w) => ballotResultsVisible({ status: w.status, showResults: w.show_results ?? "until_close", commissioner: access.commissioner })).map((w) => String(w.id)));
+	const voteRows = visibleBallots.size ? (await sql`select v.window_id::text as wid, v.choice_side, v.voter_handle, u.screen_name as handle_now
+		from league_votes v left join users u on u.id = v.voter_id
+		where v.window_id = any(${sql.array([...visibleBallots], "INT8")}) order by v.created_at`) as any[] : [];
+	const candUsers = await usersByIds([...memberIds, ...windows.flatMap((w) => (Array.isArray(w.candidates) ? w.candidates.map(String) : []))]);
 	let memberList: any[] = [], operatorList: any[] = [];
 	if (access.commissioner) {
-		memberList = ((await sql`select u.screen_name, u.name from league_members lm join users u on u.id = lm.user_id where lm.league_id = ${leagueId}::bigint order by u.screen_name`) as any[])
-			.map((r) => ({ screen_name: r.screen_name, name: r.name }));
+		memberList = ((await sql`select u.id::text as user_id, u.screen_name, u.name from league_members lm join users u on u.id = lm.user_id where lm.league_id = ${leagueId}::bigint order by u.screen_name`) as any[])
+			.map((r) => ({ id: String(r.user_id), screen_name: r.screen_name, name: r.name }));
 		operatorList = ((await sql`select u.screen_name, u.name from league_operators lo join users u on u.id = lo.user_id where lo.league_id = ${leagueId}::bigint order by u.screen_name`) as any[])
 			.map((r) => ({ screen_name: r.screen_name, name: r.name }));
 	}
@@ -892,16 +937,40 @@ export async function dashboardData(viewer: Viewer, leagueId: string) {
 		tournaments: tournaments.map((t) => ({ id: String(t.id), name: t.name, description: t.description ?? "", status: t.status, champion: t.champion_side, entrants: t.entrants ?? [], createdAt: t.created_at })),
 		prizes: prizes.map((p) => ({ id: String(p.id), name: p.name, description: p.description, amount: p.amount_cents == null ? null : Number(p.amount_cents), winnerSide: p.winner_side, winnerName: p.winner_name, tournamentId: p.tournament_id ? String(p.tournament_id) : null, matchId: p.match_id ? String(p.match_id) : null, awardedAt: p.awarded_at, createdAt: p.created_at })),
 		voteDefs: voteDefs.map((d) => ({ id: String(d.id), key: d.key, title: d.title, builtin: !!d.builtin })),
-		votes: await Promise.all(windows.map(async (w) => {
-			const mine = myVotes.find((v) => v.w === String(w.id));
-			const [{ n }] = await sql`select count(*)::int as n from league_votes where window_id = ${w.id}::bigint`;
-			let results: any = null;
-			if (w.status === "closed") {
-				const rows = (await sql`select choice_side, count(*)::int as n from league_votes where window_id = ${w.id}::bigint group by choice_side order by n desc`) as any[];
-				results = rows.map((r) => ({ side: r.choice_side, votes: r.n, screen_name: rosterById.get(r.choice_side)?.screen_name ?? r.choice_side }));
+		votes: windows.map((w) => {
+			const wid = String(w.id);
+			const mine = myVotes.find((v) => v.w === wid);
+			const visible = visibleBallots.has(wid);
+			const totalVotes = voteCounts.find((c) => c.wid === wid)?.n ?? 0;
+			const candIds: string[] = Array.isArray(w.candidates) ? w.candidates.map(String) : memberIds;
+			const bySide = new Map<string, { votes: number; voters: string[] }>();
+			if (visible) for (const r of voteRows) {
+				if (r.wid !== wid) continue;
+				const e = bySide.get(r.choice_side) ?? { votes: 0, voters: [] };
+				e.votes++;
+				e.voters.push(r.voter_handle ?? r.handle_now ?? "gone");
+				bySide.set(r.choice_side, e);
 			}
-			return { id: String(w.id), award: w.award, title: w.def_title ?? w.award, defId: w.def_id ? String(w.def_id) : null, status: w.status, tournamentId: w.tournament_id ? String(w.tournament_id) : null, totalVotes: n, myChoice: mine?.choice_side ?? null, results };
-		})),
+			const tally = visible ? tallyBallot(candIds.map((cid) => ({ side: cid, votes: bySide.get(cid)?.votes ?? 0 }))) : null;
+			const winners: string[] = w.status === "closed" ? (Array.isArray(w.winners) ? w.winners.map(String) : (tally?.winners ?? [])) : [];
+			return {
+				id: wid, award: w.award, title: w.def_title ?? w.award, defId: w.def_id ? String(w.def_id) : null, status: w.status, tournamentId: w.tournament_id ? String(w.tournament_id) : null,
+				showResults: w.show_results ?? "until_close", closesAt: w.closes_at ?? null, closedAt: w.closed_at ?? null,
+				totalVotes, myChoice: mine?.choice_side ?? null, resultsVisible: visible, winners,
+				candidates: candIds.map((cid) => {
+					const u = candUsers.get(cid), r = rosterById.get(cid);
+					const t = tally?.rows.find((x) => x.side === cid);
+					return {
+						id: cid, screen_name: u?.screen_name ?? r?.screen_name ?? cid, name: u?.name ?? r?.name ?? "", nickname: r?.nickname ?? "", avatar_url: u?.avatar_url ?? r?.avatar_url ?? "",
+						votes: visible ? (t?.votes ?? 0) : null, pct: visible ? (t?.pct ?? 0) : null,
+						voters: visible ? (bySide.get(cid)?.voters ?? []) : null,
+						isWinner: winners.includes(cid),
+					};
+				}),
+				results: visible ? (tally?.rows ?? []).filter((t) => t.votes > 0).sort((a, b) => b.votes - a.votes)
+					.map((t) => ({ side: t.side, votes: t.votes, pct: t.pct, screen_name: candUsers.get(t.side)?.screen_name ?? rosterById.get(t.side)?.screen_name ?? t.side })) : null,
+			};
+		}),
 		members: memberList,
 		operators: operatorList,
 		biggestBets: meta.showBiggestBets ? await biggestBetsFor(leagueId, rosterById) : null,
@@ -1816,15 +1885,33 @@ export async function sportsApi(req: Request, viewer: Viewer | null, action: str
 			return { finished: false, games };
 		},
 		vote: async (b) => {
-			const [w] = await sql`select * from league_vote_windows where id = ${String(b.windowId)}::bigint and status = 'open'`;
+			const [w] = await sql`select * from league_vote_windows where id = ${String(b.windowId)}::bigint`;
 			if (!w) throw new LeagueError("That vote isn't open.");
 			const lid = String(w.league_id ?? DEFAULT_LEAGUE_ID);
 			await member(viewer, lid);
+			// a ballot past its auto-close time settles before the vote
+			// is judged, so a late vote lands on a closed ballot
+			if (w.status === "open" && w.closes_at && new Date(w.closes_at).getTime() <= Date.now()) {
+				await autoCloseDueBallots(lid, viewer!);
+				throw new LeagueError("That vote has closed.");
+			}
 			const choice = String(b.choice ?? "");
-			const [p] = await sql`select user_id from league_players where league_id = ${lid}::bigint and user_id = ${choice}::bigint`;
-			if (!p) throw new LeagueError("Vote for a league player.");
-			await sql`insert into league_votes (window_id, voter_id, choice_side) values (${w.id}::bigint, ${viewer!.id}::bigint, ${choice})
-				on conflict (window_id, voter_id) do update set choice_side = excluded.choice_side`;
+			const candidates: string[] | null = Array.isArray(w.candidates) ? w.candidates.map(String) : null;
+			let choiceIsMember = false;
+			if (!candidates && idOk(choice)) {
+				const [p] = await sql`select user_id from league_members where league_id = ${lid}::bigint and user_id = ${choice}::bigint`;
+				choiceIsMember = !!p;
+			}
+			const [mine] = await sql`select voter_id from league_votes where window_id = ${w.id}::bigint and voter_id = ${viewer!.id}::bigint`;
+			const problem = ballotVoteProblem({
+				status: w.status, closesAt: w.closes_at ? new Date(w.closes_at).toISOString() : null, now: Date.now(),
+				member: true, candidates, choiceIsMember, choice, voterId: viewer!.id, alreadyVoted: !!mine,
+			});
+			if (problem) throw new LeagueError(problem);
+			// no on-conflict update: one member, one vote, and the row
+			// carries the voter's handle so results can tag the vote
+			await sql`insert into league_votes (window_id, voter_id, choice_side, voter_handle)
+				values (${w.id}::bigint, ${viewer!.id}::bigint, ${choice}, ${viewer!.screen_name})`;
 			return { ok: true };
 		},
 		// ---- league-only settings and management (the commissioner)
@@ -2163,9 +2250,31 @@ export async function sportsApi(req: Request, viewer: Viewer | null, action: str
 				def = d;
 			}
 			if (!def) throw new LeagueError("No such vote type in this league.");
+			// the ballot's settings, all the league's to set: who is on
+			// it (no list = every member), whether results show live or
+			// stay hidden until close, and an optional auto-close time
+			let candidates: string[] | null = null;
+			if (Array.isArray(b.candidates) && b.candidates.length) {
+				candidates = [...new Set(b.candidates.map((c: unknown) => String(c)))];
+				if (candidates.length < 2) throw new LeagueError("Pick at least two candidates.");
+				if (candidates.some((c) => !idOk(c))) throw new LeagueError("Candidates must be league members.");
+				const rows = (await sql`select user_id::text as id from league_members where league_id = ${lid}::bigint
+					and user_id = any(${sql.array(candidates, "INT8")})`) as { id: string }[];
+				if (rows.length !== candidates.length) throw new LeagueError("Candidates must be league members.");
+			}
+			const showResults = b.showResults === "live" ? "live" : "until_close";
+			let closesAt: string | null = null;
+			if (b.closesAt) {
+				const t = new Date(String(b.closesAt));
+				if (isNaN(t.getTime())) throw new LeagueError("That closing time doesn't parse.");
+				if (t.getTime() <= Date.now()) throw new LeagueError("The closing time has to be in the future.");
+				closesAt = t.toISOString();
+			}
 			const id = newId();
-			await sql`insert into league_vote_windows (id, league_id, award, def_id, tournament_id, opened_by)
-				values (${id}::bigint, ${lid}::bigint, ${def.key}, ${def.id}::bigint, ${b.tournamentId ? String(b.tournamentId) : null}::bigint, ${viewer!.id}::bigint)`;
+			await sql`insert into league_vote_windows (id, league_id, award, def_id, tournament_id, opened_by, candidates, show_results, closes_at)
+				values (${id}::bigint, ${lid}::bigint, ${def.key}, ${def.id}::bigint, ${b.tournamentId ? String(b.tournamentId) : null}::bigint, ${viewer!.id}::bigint,
+					${candidates ? JSON.stringify(candidates) : null}::text::jsonb, ${showResults}, ${closesAt}::timestamptz)`;
+			await audit(viewer!, "league_vote_open", id, { leagueId: lid, def: def.key, candidates: candidates?.length ?? "all", showResults, closesAt });
 			return { id };
 		},
 		voteClose: async (b) => {
@@ -2173,22 +2282,14 @@ export async function sportsApi(req: Request, viewer: Viewer | null, action: str
 			if (!w0) throw new LeagueError("That vote isn't open.");
 			const lid = String(w0.league_id ?? DEFAULT_LEAGUE_ID);
 			await comm(viewer, lid);
-			let winner: string | null = null;
+			let out: { winner: string | null; winners: string[] } = { winner: null, winners: [] };
 			await sql.begin(async (tx) => {
 				const [w] = await tx`select * from league_vote_windows where id = ${String(b.id)}::bigint for update`;
 				if (!w || w.status !== "open") throw new LeagueError("That vote isn't open.");
-				const rows = (await tx`select choice_side, count(*)::int as n, min(created_at) as first from league_votes
-					where window_id = ${w.id}::bigint group by choice_side`) as any[];
-				rows.sort((x, y) => y.n - x.n || String(x.first).localeCompare(String(y.first)) || String(x.choice_side).localeCompare(String(y.choice_side)));
-				winner = rows[0]?.choice_side ?? null;
-				await tx`update league_vote_windows set status = 'closed', closed_at = now() where id = ${w.id}::bigint`;
-				if (winner) {
-					const [def] = await tx`select title from league_vote_defs where id = ${w.def_id}::bigint`;
-					await giveAwardTx(tx, viewer!, { leagueId: lid, sideKey: winner, label: def?.title ?? w.award, defId: w.def_id ? String(w.def_id) : null, tournamentId: w.tournament_id ? String(w.tournament_id) : null, note: "Voted by the league" });
-				}
+				out = await finalizeVoteWindowTx(tx, w, viewer!);
 			});
-			await audit(viewer!, "league_vote_close", String(b.id), { winner });
-			return { ok: true, winner };
+			await audit(viewer!, "league_vote_close", String(b.id), { winner: out.winner, winners: out.winners });
+			return { ok: true, winner: out.winner, winners: out.winners };
 		},
 	});
 }

@@ -492,6 +492,52 @@ export const slugVoteKey = (title: string): string => {
 	return key || "vote";
 };
 
+// ------------------------------------------------------------- ballots
+// A ballot is a vote window with league-set rules: a candidate list
+// (null = every league member), a results-visibility setting and an
+// optional auto-close time. The enforcement lives here as pure checks
+// so the rules are testable without a database; league.ts loads the
+// rows and asks.
+
+export type BallotVoteCheck = {
+	status: string; // the window's status
+	closesAt: string | null; // ISO auto-close time, or null
+	now: number; // ms epoch
+	member: boolean; // the voter belongs to the league
+	candidates: readonly string[] | null; // null = every league member
+	choiceIsMember: boolean; // the choice is a league member (the pool when candidates is null)
+	choice: string; // the candidate's user id
+	voterId: string;
+	alreadyVoted: boolean;
+};
+
+// why this vote can't be cast, or null when it can. One member, one
+// vote, never for yourself — a second vote is refused, not changed.
+export const ballotVoteProblem = (c: BallotVoteCheck): string | null => {
+	if (c.status !== "open") return "That vote isn't open.";
+	if (c.closesAt && c.now >= Date.parse(c.closesAt)) return "That vote has closed.";
+	if (!c.member) return "Only league members can vote in this ballot.";
+	if (c.choice === c.voterId) return "You can't vote for yourself.";
+	if (c.alreadyVoted) return "You've already voted — each member gets one vote.";
+	if (c.candidates ? !c.candidates.includes(c.choice) : !c.choiceIsMember) return "Vote for one of the candidates on this ballot.";
+	return null;
+};
+
+// who may see a ballot's counts and voter tags: the league always,
+// everyone once it closes, and everyone while it's open only when the
+// league set results to show live.
+export const ballotResultsVisible = (input: { status: string; showResults: string; commissioner: boolean }): boolean =>
+	input.commissioner || input.status === "closed" || input.showResults === "live";
+
+// counts -> percentages and the winner set. A tie at the top is a tie:
+// every side on the max count is a winner, never a coin flip.
+export const tallyBallot = (rows: readonly { side: string; votes: number }[]): { total: number; winners: string[]; rows: { side: string; votes: number; pct: number }[] } => {
+	const total = rows.reduce((s, r) => s + r.votes, 0);
+	const max = rows.reduce((m, r) => Math.max(m, r.votes), 0);
+	const winners = max > 0 ? rows.filter((r) => r.votes === max).map((r) => r.side) : [];
+	return { total, winners, rows: rows.map((r) => ({ side: r.side, votes: r.votes, pct: total ? Math.round((r.votes / total) * 100) : 0 })) };
+};
+
 // -------------------------------------------------------- player colors
 
 // A player's accent color: scorekeeper buttons, the score bug/strip,
